@@ -104,7 +104,7 @@ const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
 
 // ---------- Écrans publics ----------
 function viewLogin() {
-  return `<div class="login"><i class="halo h1"></i><i class="halo h2"></i><div class="login-photo">
+  return `<div class="login"><i class="halo h1"></i><i class="halo h2"></i><div class="login-photo"><canvas aria-hidden="true"></canvas>
       <div class="tile logo-tile">${LOGO}</div>
       <div class="tile t1">${icon('plus')}<p class="h-m">Chiffre d'affaires,<br>clients et projets.</p></div>
       <div class="tile t2"><p class="overline">${new Date().getFullYear()}</p><p class="display-m">Cété Studio</p></div>
@@ -564,7 +564,7 @@ async function boot() {
     const st = await api('status');
     S.user = st.user; S.csrf = st.csrf;
     if (!st.installed) { app.innerHTML = viewSetup(); return; }
-    if (!st.user) { app.innerHTML = viewLogin(); return; }
+    if (!st.user) { app.innerHTML = viewLogin(); window.ceteBackground?.($('.login-photo canvas'), 1); return; }
     S.data = await api('data');
     render();
   } catch (e) { app.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
