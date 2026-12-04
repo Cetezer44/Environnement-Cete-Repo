@@ -14,7 +14,7 @@ Le dépôt ne contient que le code. Aucune donnée (clients, factures, chiffres)
 
 ## Installation
 
-1. Déployer le dépôt à la racine du site (multisite OVH, déploiement Git).
+1. Déployer le dépôt à la racine du site (multisite OVH, déploiement Git). Un webhook GitHub (événement push) relance ce déploiement à chaque mise à jour de la branche `main`.
 2. Créer une base MySQL dans l'espace client OVH.
 3. Ouvrir le site : l'écran d'installation demande le serveur (`xxxx.mysql.db`), le nom, l'utilisateur et le mot de passe de la base, puis crée le compte.
 4. L'installation écrit `config.php` sur le serveur (ignoré par Git) et ne peut plus être relancée ensuite.
