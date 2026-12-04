@@ -268,3 +268,5 @@ select.input option { background: #161617; color: var(--text-primary); }
 
 /* Chiffre d'affaires masqué par défaut */
 .hero-tools { display: inline-flex; align-items: center; gap: 8px; }
+
+.kadd.more { margin-top: 12px; justify-content: center; }

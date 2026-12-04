@@ -43,7 +43,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cét�
 
 // ---------- État et API ----------
 // showCA : le chiffre d'affaires est masqué à chaque ouverture, et affiché seulement sur demande.
-const S = { showCA: false, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+const S = { showCA: false, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
 
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
@@ -105,6 +105,7 @@ const kpi = (label, value, detail) => `<div class="card kpi grow"><p class="over
 const topbar = (title, sub, actions = '') => `<header class="topbar"><div class="titles"><h1 class="h-l">${esc(title)}</h1><p class="muted">${esc(sub)}</p></div><div class="actions">${actions}</div></header>`;
 const ca = (v) => (S.showCA ? eur(v) : '··· €');
 const caToggle = () => `<button class="icon-btn" data-act="toggle-ca" aria-pressed="${S.showCA}" aria-label="${S.showCA ? 'Masquer' : 'Afficher'} le chiffre d'affaires" title="${S.showCA ? 'Masquer' : 'Afficher'} le chiffre d'affaires">${icon(S.showCA ? 'eye-off' : 'eye')}</button>`;
+const more = (key, total, step) => (total > S.limits[key] ? `<button class="kadd more" data-act="more" data-id="${key}" data-step="${step}">Afficher la suite (${total - S.limits[key]} de plus)</button>` : '');
 const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
 
 // ---------- Écrans publics ----------
@@ -232,11 +233,11 @@ function viewCompta() {
   const legal = D().settings.company?.legal;
   return topbar('Comptabilité', `Exercice ${k?.y || new Date().getFullYear()}${legal ? ' · ' + legal : ''} · données Tiime`, `<button class="btn secondary" data-act="export">Exporter</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`)
     + `<div class="row">${kpi('Trésorerie', s.treso != null ? eur(s.treso) : '—', s.asOf ? `Solde bancaire au ${dShort(s.asOf.slice(0, 10), false)}` : 'Solde bancaire')}${kpi('À encaisser', s.dueTTC != null ? eur(s.dueTTC) : '—', 'TTC, dû par les clients')}${kpi(`URSSAF ${k?.y || ''}`, s.urssaf != null ? eur(s.urssaf) : '—', s.urssafDetail || 'Prélevé sur l\'exercice')}${kpi('TVA à reverser', s.tvaEst != null ? eur(s.tvaEst) : '—', s.tvaDetail || 'Estimation Tiime')}</div>
-    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><button class="aside" data-act="new-tx">Ajouter</button></div>
-        <div class="row" data-filters>${filter('all', 'Toutes')}${filter('in', 'Entrantes')}${filter('out', 'Sortantes')}</div>${tx.map(txRow).join('') || empty('Aucune transaction.')}</section>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><span class="hero-tools"><span class="aside">${tx.length} opération${tx.length > 1 ? 's' : ''}</span><button class="aside" data-act="new-tx">Ajouter</button></span></div>
+        <div class="row" data-filters>${filter('all', 'Toutes')}${filter('in', 'Entrantes')}${filter('out', 'Sortantes')}</div>${tx.slice(0, S.limits.tx).map(txRow).join('') || empty('Aucune transaction.')}${more('tx', tx.length, 50)}</section>
       <section class="card subs"><div class="card-head"><h2 class="h-s">Abonnements en cours</h2><span class="aside">${eur(sum(subs.filter((x) => x.active).map((x) => x.amount)))} / mois</span></div>${subs.map(subRow).join('') || empty('Aucun abonnement.')}
         <button class="kadd" data-act="new-sub">${icon('plus')}Ajouter un abonnement</button></section></div>
-    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Factures en attente</h2><span class="aside">${s.unpaidHT != null ? eur(s.unpaidHT) : eur(sum(pend.map((i) => i.amount_ht)))} HT</span></div>${pend.map((i) => invoiceRow(i, true, true)).join('') || empty('Aucune facture en attente.')}</section>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Factures en attente</h2><span class="aside">${s.unpaidHT != null ? eur(s.unpaidHT) : eur(sum(pend.map((i) => i.amount_ht)))} HT</span></div>${pend.slice(0, S.limits.pend).map((i) => invoiceRow(i, true, true)).join('') || empty('Aucune facture en attente.')}${more('pend', pend.length, 100)}</section>
       <section class="card grow"><div class="card-head"><h2 class="h-s">Factures à envoyer</h2><span class="aside">${eur(sum(send.map((i) => i.amount_ht)))} HT</span></div>${send.map((i) => invoiceRow(i)).join('') || empty('Rien à envoyer.')}</section></div>
     <section class="card"><div class="card-head"><h2 class="h-s">Optimisations par ordre de priorité</h2><button class="aside" data-act="new-opt">${D().optimisations.length} actions · ajouter</button></div>${D().optimisations.map((o, i) => optRow(o, i + 1)).join('') || empty('Aucune action.')}</section>`;
 }
@@ -258,7 +259,7 @@ function viewClients() {
       <div class="minis"><div class="mini"><span class="overline">CA ${year}</span><b class="num">${ca(c.ca)}</b></div><div class="mini"><span class="overline">Encours</span><b class="num">${eur(c.encours)}</b></div></div>
       <label class="field"><span>Contact facturation</span><input class="input" data-change="client-contact" data-id="${c.id}" value="${esc(c.contact)}" placeholder="À renseigner"></label>
       <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
-      ${inv.slice(0, 6).map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div>
+      ${inv.slice(0, S.limits['c' + c.id] || 6).map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}${inv.length > (S.limits['c' + c.id] || 6) ? `<button class="kadd more" data-act="more-client" data-id="${c.id}">Afficher les ${inv.length} factures</button>` : ''}</div>
       <button class="btn block" data-act="new-invoice" data-id="${c.id}">Nouvelle facture pour ${esc(c.name)}</button></aside>`;
   }
   const billed = list.filter((x) => x.ca > 0).length;
@@ -290,7 +291,7 @@ function viewProjets() {
     + `<div class="board">${COLS.map(column).join('')}</div>`;
 }
 
-const COMPANY_FIELDS = [['name', 'Raison sociale'], ['legal', 'Forme juridique'], ['siren', 'SIREN'], ['vat', 'TVA intracommunautaire'], ['seat', 'Siège'], ['email', 'E-mail']];
+const COMPANY_FIELDS = [['name', 'Raison sociale'], ['legal', 'Forme juridique'], ['siren', 'SIREN'], ['siret', 'SIRET du siège'], ['vat', 'TVA intracommunautaire'], ['naf', 'Code NAF'], ['seat', 'Siège'], ['rcs', 'Greffe (RCS)'], ['capital', 'Capital social'], ['created', 'Date de création'], ['manager', 'Dirigeant'], ['email', 'E-mail']];
 const BILLING_FIELDS = [['delay', 'Délai de paiement'], ['deposit', 'Acompte par défaut'], ['minimum', 'Minimum de facturation'], ['vat_rate', 'Taux de TVA']];
 function viewConfig() {
   const st = D().settings, co = st.company || {}, bi = st.billing || {};
@@ -475,7 +476,9 @@ const ACTIONS = {
   import: importFile,
   export: exportCsv,
   'export-json': exportJson,
-  'tx-filter': (id) => { S.txFilter = id; render(); },
+  'tx-filter': (id) => { S.txFilter = id; S.limits.tx = 12; render(); },
+  'more-client': (id) => { S.limits['c' + id] = 1000; render(); },
+  more: (id, el) => { S.limits[id] += Number(el.dataset.step); render(); },
   'new-tx': () => simpleModal('transactions', 'Nouvelle transaction', TX_FIELDS, null, { date: isoToday() }),
   'edit-tx': (id) => simpleModal('transactions', 'Transaction', TX_FIELDS, byId('transactions', id)),
   'new-sub': () => simpleModal('subscriptions', 'Nouvel abonnement', SUB_FIELDS, null, { active: 1 }),
