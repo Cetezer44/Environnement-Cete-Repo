@@ -35,12 +35,15 @@ const ICONS = {
   check: 'M4 10.5L8 14.5L16 5.5',
   chevron: 'M8 5L13 10L8 15',
   logout: 'M8 3H4V17H8M12 14L16 10L12 6M16 10H8',
+  eye: 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0Z',
+  'eye-off': 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0ZM3.5 3.5L16.5 16.5',
 };
 const icon = (name) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cété"><path d="M7.12 17.09C2.98 17.09 0 14.03 0 9.91 0 5.79 3.03 2.74 7.12 2.74c2.82 0 5.24 1.38 6.33 4.06L11.16 8c-.48-1.49-1.99-2.82-4.04-2.82-2.55 0-4.41 1.97-4.41 4.73 0 2.87 1.94 4.73 4.41 4.73 1.86 0 3.56-.98 4.25-2.98l2.26 1.07c-1.06 2.98-3.61 4.36-6.51 4.36Z"/><path d="M22.33 17.09c-4.04 0-6.89-2.95-6.89-7.26 0-4.25 3.03-7.09 6.91-7.09 4.15 0 6.51 3.16 6.51 6.77 0 .53-.03 1.04-.08 1.36H18.1c.35 2.39 1.99 3.88 4.28 3.88 1.7 0 3.14-.77 3.91-2.02l1.96 1.28c-1.06 1.8-3.16 3.08-5.92 3.08Zm-4.2-8.45h8.16c-.03-1.94-1.68-3.59-3.96-3.59-2.31 0-3.8 1.51-4.2 3.59Z"/><path d="M36.63 16.74c-2.13 0-3.72-1.11-3.72-3.69V5.42h-2.39V3.08h2.44V0h2.61v3.08h4.06v2.34h-4.06v7.5c0 1.06.56 1.46 1.38 1.46h2.45v2.36h-2.77Z"/><path d="M48.46 17.09c-4.04 0-6.88-2.95-6.88-7.26 0-4.25 3.03-7.09 6.91-7.09C52.63 2.74 55 5.9 55 9.51c0 .53-.03 1.04-.08 1.36H44.24c.34 2.39 1.99 3.88 4.28 3.88 1.7 0 3.13-.77 3.9-2.02l1.97 1.28c-1.06 1.8-3.16 3.08-5.93 3.08Zm-4.2-8.45h8.16c-.03-1.94-1.67-3.59-3.96-3.59-2.31 0-3.8 1.51-4.2 3.59Z"/></svg>`;
 
 // ---------- État et API ----------
-const S = { user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+// showCA : le chiffre d'affaires est masqué à chaque ouverture, et affiché seulement sur demande.
+const S = { showCA: false, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
 
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
@@ -100,6 +103,8 @@ const optRow = (o, n) => `<div class="list-row ${o.done ? 'is-done' : ''}"><span
   <button class="check" role="checkbox" aria-checked="${o.done ? 'true' : 'false'}" aria-label="Marquer « ${esc(o.title)} » comme fait" data-act="toggle-opt" data-id="${o.id}">${icon('check')}</button></div>`;
 const kpi = (label, value, detail) => `<div class="card kpi grow"><p class="overline">${esc(label)}</p><p class="display-m num">${esc(value)}</p><p class="muted">${esc(detail)}</p></div>`;
 const topbar = (title, sub, actions = '') => `<header class="topbar"><div class="titles"><h1 class="h-l">${esc(title)}</h1><p class="muted">${esc(sub)}</p></div><div class="actions">${actions}</div></header>`;
+const ca = (v) => (S.showCA ? eur(v) : '••••• €');
+const caToggle = () => `<button class="icon-btn" data-act="toggle-ca" aria-pressed="${S.showCA}" aria-label="${S.showCA ? 'Masquer' : 'Afficher'} le chiffre d'affaires" title="${S.showCA ? 'Masquer' : 'Afficher'} le chiffre d'affaires">${icon(S.showCA ? 'eye-off' : 'eye')}</button>`;
 const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
 
 // ---------- Écrans publics ----------
@@ -182,12 +187,12 @@ function viewDashboard() {
   if (k) {
     const max = Math.max(...k.cur, 1), maxIdx = k.cur.indexOf(Math.max(...k.cur));
     const ratio = k.prevTotal ? k.total / k.prevTotal : 0;
-    hero = `<section class="card hero grow"><div class="top"><p class="overline">Chiffre d'affaires HT ${k.y}</p>${k.delta === null ? '' : badge(`${k.delta < 0 ? '−' : '+'}${Math.abs(Math.round(k.delta * 100))} % face à ${k.y - 1}`, 'accent')}</div>
-      <p class="display-xl num">${eur(k.total)}</p>
+    hero = `<section class="card hero grow"><div class="top"><p class="overline">Chiffre d'affaires HT ${k.y}</p><span class="hero-tools">${k.delta === null ? '' : badge(`${k.delta < 0 ? '−' : '+'}${Math.abs(Math.round(k.delta * 100))} % face à ${k.y - 1}`, 'accent')}${caToggle()}</span></div>
+      <p class="display-xl num">${ca(k.total)}</p>
       <div class="progress" role="img" aria-label="${Math.round(ratio * 100)} % du niveau ${k.y - 1}"><i data-w="${Math.min(ratio * 100, 100).toFixed(1)}"></i></div>
-      <p class="muted">${k.prevTotal ? `${Math.round(ratio * 100)} % du niveau ${k.y - 1} (${eur(k.prevTotal)}). ` : ''}Rythme annuel : ${eur(k.pace)}.</p>
-      <div class="bars">${k.cur.map((v, i) => `<div class="m ${i === k.m ? 'now' : i === maxIdx ? 'max' : ''}" title="${cap(MONTHS[i])} : ${eur(v)}"><i data-h="${Math.max(4, Math.round(v / max * 120))}"></i><span class="caption">${MONTHS[i][0].toUpperCase()}</span></div>`).join('')}</div></section>`;
-    side = `<div class="col kpis-side">${kpi('À encaisser', eur(k.s.dueTTC), 'TTC, dû par les clients')}${kpi('Trésorerie', eur(k.s.treso), 'Solde bancaire')}${kpi('Ce mois', eur(k.cur[k.m]), k.m ? `${eur(k.cur[k.m - 1])} en ${MONTHS[k.m - 1]}` : `${cap(MONTHS[k.m])} en cours`)}</div>`;
+      <p class="muted">${k.prevTotal ? `${Math.round(ratio * 100)} % du niveau ${k.y - 1} (${ca(k.prevTotal)}). ` : ''}Rythme annuel : ${ca(k.pace)}.</p>
+      <div class="bars">${k.cur.map((v, i) => `<div class="m ${i === k.m ? 'now' : i === maxIdx ? 'max' : ''}" title="${cap(MONTHS[i])}${S.showCA ? ' : ' + eur(v) : ''}"><i data-h="${Math.max(4, Math.round(v / max * 120))}"></i><span class="caption">${MONTHS[i][0].toUpperCase()}</span></div>`).join('')}</div></section>`;
+    side = `<div class="col kpis-side">${kpi('À encaisser', eur(k.s.dueTTC), 'TTC, dû par les clients')}${kpi('Trésorerie', eur(k.s.treso), 'Solde bancaire')}${kpi('Ce mois', ca(k.cur[k.m]), k.m ? `${ca(k.cur[k.m - 1])} en ${MONTHS[k.m - 1]}` : `${cap(MONTHS[k.m])} en cours`)}</div>`;
   }
   const send = toSend();
   const owing = D().clients.filter((c) => c.encours > 0).sort((a, b) => b.encours - a.encours).slice(0, 3);
@@ -242,7 +247,7 @@ function viewClients() {
   const k = metrics(), total = k?.total || sum(list.map((c) => c.ca)) || 1, year = k?.y || new Date().getFullYear();
   const row = (c) => { const [lab, tone] = CLIENT_STATUS[c.status] || CLIENT_STATUS.actif; return `<button class="list-row client-row" role="row" aria-selected="${c.id === S.clientId}" data-act="select-client" data-id="${c.id}">${avatar(c)}
     <span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${c.ca > 0 ? `${Math.round(c.ca / total * 100)} % du CA ${year}` : 'Pas de CA facturé en ' + year}</span></span>
-    <span class="c-ca label-m num">${eur(c.ca)}</span><span class="c-enc num">${eur(c.encours)}</span><span class="c-st">${badge(lab, tone)}</span></button>`; };
+    <span class="c-ca label-m num">${ca(c.ca)}</span><span class="c-enc num">${eur(c.encours)}</span><span class="c-st">${badge(lab, tone)}</span></button>`; };
   const c = clientById(S.clientId);
   let detail = '';
   if (c) {
@@ -250,7 +255,7 @@ function viewClients() {
     const [lab, tone] = CLIENT_STATUS[c.status] || CLIENT_STATUS.actif;
     detail = `<aside class="card solid detail"><div class="head"><button data-act="logo" data-id="${c.id}" title="Changer le logo" aria-label="Changer le logo de ${esc(c.name)}">${avatar(c, 'lg')}</button>
         <div class="stack"><h2 class="h-m">${esc(c.name)}</h2><p>${badge(lab === 'Actif' ? 'Client actif' : lab, tone)}</p></div><button class="aside label-s muted" data-act="edit-client" data-id="${c.id}">Modifier</button></div>
-      <div class="minis"><div class="mini"><span class="overline">CA ${year}</span><b class="num">${eur(c.ca)}</b></div><div class="mini"><span class="overline">Encours</span><b class="num">${eur(c.encours)}</b></div></div>
+      <div class="minis"><div class="mini"><span class="overline">CA ${year}</span><b class="num">${ca(c.ca)}</b></div><div class="mini"><span class="overline">Encours</span><b class="num">${eur(c.encours)}</b></div></div>
       <label class="field"><span>Contact facturation</span><input class="input" data-change="client-contact" data-id="${c.id}" value="${esc(c.contact)}" placeholder="À renseigner"></label>
       <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
       ${inv.slice(0, 6).map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div>
@@ -258,7 +263,7 @@ function viewClients() {
   }
   const billed = list.filter((x) => x.ca > 0).length;
   return topbar('Clients', `${billed} client${billed > 1 ? 's' : ''} facturé${billed > 1 ? 's' : ''} en ${year} · reliés à leurs factures Tiime`, `<button class="btn secondary" data-act="import">Importer</button><button class="btn" data-act="new-client">Nouveau client</button>`)
-    + `<div class="row"><section class="card grow" role="table" aria-label="Base clients"><div class="card-head"><h2 class="h-s">Base clients</h2><span class="aside">Trié par CA ${year}</span></div>
+    + `<div class="row"><section class="card grow" role="table" aria-label="Base clients"><div class="card-head"><h2 class="h-s">Base clients</h2><span class="hero-tools"><span class="aside">Trié par CA ${year}</span>${caToggle()}</span></div>
       <div class="table-head"><span class="overline stack">Client</span><span class="overline c-ca">CA ${year}</span><span class="overline c-enc">Encours</span><span class="overline c-st">Statut</span></div>
       ${list.map(row).join('') || empty('Aucun client. Ajoute le premier avec « Nouveau client ».')}</section>${detail}</div>`;
 }
@@ -466,6 +471,7 @@ const ACTIONS = {
   'new-client': () => clientModal(null),
   'edit-client': (id) => clientModal(byId('clients', id)),
   logo: (id) => pickLogo(Number(id)),
+  'toggle-ca': () => { S.showCA = !S.showCA; render(); },
   import: importFile,
   export: exportCsv,
   'export-json': exportJson,
@@ -508,7 +514,7 @@ document.addEventListener('submit', guard(async (e) => {
   try {
     if (form.id === 'login-form') {
       const r = await api('login', { email: v.email, password: v.password, remember: !!v.remember });
-      S.user = r.user; S.csrf = r.csrf; S.data = await api('data'); render();
+      S.user = r.user; S.csrf = r.csrf; S.showCA = false; S.data = await api('data'); render();
     } else if (form.id === 'setup-form') {
       if (!form.reportValidity()) return;
       await api('setup', v);
