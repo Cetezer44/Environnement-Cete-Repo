@@ -312,7 +312,7 @@ function viewConfig() {
       <section class="card" id="compte"><div class="card-head"><h2 class="h-s">Compte et sécurité</h2><span class="aside">${esc(S.user.email)}</span></div>
         <form id="account-form" class="form-grid" novalidate>
           <label class="field"><span>Nom affiché</span><input class="input" name="name" value="${esc(S.user.name)}" autocomplete="name"></label>
-          <label class="field"><span>Mot de passe actuel</span><input class="input" type="password" name="current" autocomplete="current-password" required></label>
+          <label class="field"><span>Mot de passe actuel (pour en changer)</span><input class="input" type="password" name="current" autocomplete="current-password"></label>
           <label class="field"><span>Nouveau mot de passe (12 caractères minimum)</span><input class="input" type="password" name="password" autocomplete="new-password" minlength="12"></label>
           <label class="field"><span>Confirmation</span><input class="input" type="password" name="confirm" autocomplete="new-password"></label>
           <p class="error wide" role="alert"></p>

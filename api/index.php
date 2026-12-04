@@ -164,7 +164,8 @@ switch ($route) {
     case 'account':
         $st = db()->prepare('SELECT password_hash FROM users WHERE id = ?');
         $st->execute([$uid]);
-        if (!password_verify((string)($in['current'] ?? ''), (string)$st->fetchColumn())) fail(422, 'Mot de passe actuel incorrect.');
+        $changesPassword = ($in['password'] ?? '') !== '';
+        if ($changesPassword && !password_verify((string)($in['current'] ?? ''), (string)$st->fetchColumn())) fail(422, 'Mot de passe actuel incorrect.');
         $name = trim((string)($in['name'] ?? ''));
         if ($name !== '') db()->prepare('UPDATE users SET name = ? WHERE id = ?')->execute([mb_substr($name, 0, 190), $uid]);
         if (($in['password'] ?? '') !== '') {

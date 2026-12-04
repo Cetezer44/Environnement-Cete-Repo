@@ -3,7 +3,7 @@
    Sans WebGL, ou si l'utilisateur demande moins d'animations, le repli est le dégradé CSS fixe du body. */
 (() => {
 'use strict';
-const LOOP = 48;      // durée d'une boucle complète, en secondes
+const LOOP = 30;      // durée d'une boucle complète, en secondes
 const FPS = 24;       // le mouvement est très lent : inutile de dessiner plus souvent
 const VERT = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
 const FRAG = `
@@ -14,7 +14,7 @@ uniform float u_light;   // 0 = fond sombre des écrans, 1 = version claire du p
 
 float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p){
-  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6. - 15.) + 10.);
   return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
 }
 float fbm(vec2 p){ return .6 * noise(p) + .3 * noise(p * 2.1 + 7.3) + .1 * noise(p * 4.3 + 2.9); }
@@ -23,9 +23,11 @@ float blob(vec2 uv, vec2 c, vec2 r){ vec2 d = (uv - c) / r; return 1. - smoothst
 void main(){
   vec2 uv = gl_FragCoord.xy / u_res; uv.y = 1. - uv.y;
   // Déformation : un champ de bruit parcouru en cercle, donc sans raccord visible en fin de boucle.
-  vec2 orbit = vec2(cos(u_phase), sin(u_phase)) * .55;
-  vec2 warp = vec2(fbm(uv * 1.6 + orbit), fbm(uv * 1.6 - orbit + 4.7)) - .5;
-  vec2 q = uv + warp * .22;
+  vec2 orbit = vec2(cos(u_phase), sin(u_phase)) * .95;
+  vec2 warp = vec2(fbm(uv * 1.1 + orbit), fbm(uv * 1.1 - orbit + 4.7)) - .5;
+  vec2 q = uv + warp * .34;
+  // Les masses dérivent aussi doucement sur une ellipse, pour un mouvement lisible à l'œil.
+  vec2 drift = vec2(cos(u_phase), sin(u_phase));
 
   vec3 walnut = mix(vec3(.118, .090, .071), vec3(.200, .153, .118), u_light);
   vec3 taupe  = mix(vec3(.435, .365, .306), vec3(.675, .580, .502), u_light);
@@ -33,10 +35,10 @@ void main(){
   vec3 night  = vec3(.039, .039, .043);
 
   vec3 col = mix(walnut, night, smoothstep(.15, 1.05, q.y) * .75);
-  col = mix(col, taupe, blob(q, vec2(.50, -.12), vec2(.95, .62)) * .95);       // nappe claire en haut
-  col = mix(col, taupe, blob(q, vec2(1.12, .62), vec2(.42, .70)) * .85);       // lueur du bord droit
-  col = mix(col, forest, blob(q, vec2(.02, .10), vec2(.36, .50)) * .85);       // pointe de forest green
-  col = mix(col, night, blob(q, vec2(.62, .68), vec2(.52, .60)) * .97);        // masse sombre centrale
+  col = mix(col, taupe, blob(q, vec2(.50, -.12) + drift * vec2(.10, .05), vec2(.95, .62)) * .95);       // nappe claire en haut
+  col = mix(col, taupe, blob(q, vec2(1.12, .62) + drift.yx * vec2(-.06, .10), vec2(.42, .70)) * .85);       // lueur du bord droit
+  col = mix(col, forest, blob(q, vec2(.02, .10) + drift * vec2(.05, .08), vec2(.36, .50)) * .85);       // pointe de forest green
+  col = mix(col, night, blob(q, vec2(.62, .68) - drift * vec2(.09, .06), vec2(.52, .60)) * .97);        // masse sombre centrale
   col = mix(col, night, blob(q, vec2(1.02, -.02), vec2(.26, .30)) * .9);       // angle haut droit
 
   // Grain : attaché au champ déformé, il glisse et se tord avec lui au lieu de scintiller.
