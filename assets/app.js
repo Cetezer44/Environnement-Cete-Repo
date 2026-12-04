@@ -1,0 +1,573 @@
+/* Environnement Cete — application (sans dépendance, sans étape de build). */
+(() => {
+'use strict';
+
+// ---------- Utilitaires ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sum = (a) => a.reduce((x, y) => x + (Number(y) || 0), 0);
+const nf0 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const eur = (n, exact = false) => {
+  const v = Number(n) || 0;
+  const s = exact && Math.abs(v % 1) > 0.004 ? nf2.format(Math.abs(v)) : nf0.format(Math.abs(v));
+  return (v < 0 ? '−' : '') + s.replace(/[  ]/g, ' ') + ' €';
+};
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const parseDate = (iso) => { if (!iso) return null; const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+const dShort = (iso, pad = true) => { const d = parseDate(iso); return d ? `${pad ? String(d.getDate()).padStart(2, '0') : d.getDate()} ${MONTHS_SHORT[d.getMonth()]}` : ''; };
+const today = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+const isoToday = () => { const d = today(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const daysSince = (iso) => { const d = parseDate(iso); return d ? Math.round((today() - d) / 864e5) : 0; };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+const ICONS = {
+  grid: 'M3 3H9V9H3V3ZM11 3H17V9H11V3ZM3 11H9V17H3V11ZM11 11H17V17H11V11Z',
+  wallet: 'M3 6H17M17 6L15 3H5L3 6V16H17V6ZM13 11H15',
+  users: 'M2 17C2 14 4 12 7 12C10 12 12 14 12 17M14 12.5C16.5 12.5 18 14.2 18 17M4 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0ZM12.3 8a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0Z',
+  kanban: 'M3 3H7V17H3V3ZM8 3H12V12H8V3ZM13 3H17V9H13V3Z',
+  settings: 'M10 2V5M10 15V18M2 10H5M15 10H18M4.3 4.3L6.4 6.4M13.6 13.6L15.7 15.7M4.3 15.7L6.4 13.6M13.6 6.4L15.7 4.3M7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0Z',
+  plus: 'M10 4V16M4 10H16',
+  'arrow-in': 'M14 6L6 14M12 14H6V8',
+  'arrow-out': 'M6 14L14 6M14 12V6H8',
+  check: 'M4 10.5L8 14.5L16 5.5',
+  chevron: 'M8 5L13 10L8 15',
+  logout: 'M8 3H4V17H8M12 14L16 10L12 6M16 10H8',
+};
+const icon = (name) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cété"><path d="M7.12 17.09C2.98 17.09 0 14.03 0 9.91 0 5.79 3.03 2.74 7.12 2.74c2.82 0 5.24 1.38 6.33 4.06L11.16 8c-.48-1.49-1.99-2.82-4.04-2.82-2.55 0-4.41 1.97-4.41 4.73 0 2.87 1.94 4.73 4.41 4.73 1.86 0 3.56-.98 4.25-2.98l2.26 1.07c-1.06 2.98-3.61 4.36-6.51 4.36Z"/><path d="M22.33 17.09c-4.04 0-6.89-2.95-6.89-7.26 0-4.25 3.03-7.09 6.91-7.09 4.15 0 6.51 3.16 6.51 6.77 0 .53-.03 1.04-.08 1.36H18.1c.35 2.39 1.99 3.88 4.28 3.88 1.7 0 3.14-.77 3.91-2.02l1.96 1.28c-1.06 1.8-3.16 3.08-5.92 3.08Zm-4.2-8.45h8.16c-.03-1.94-1.68-3.59-3.96-3.59-2.31 0-3.8 1.51-4.2 3.59Z"/><path d="M36.63 16.74c-2.13 0-3.72-1.11-3.72-3.69V5.42h-2.39V3.08h2.44V0h2.61v3.08h4.06v2.34h-4.06v7.5c0 1.06.56 1.46 1.38 1.46h2.45v2.36h-2.77Z"/><path d="M48.46 17.09c-4.04 0-6.88-2.95-6.88-7.26 0-4.25 3.03-7.09 6.91-7.09C52.63 2.74 55 5.9 55 9.51c0 .53-.03 1.04-.08 1.36H44.24c.34 2.39 1.99 3.88 4.28 3.88 1.7 0 3.13-.77 3.9-2.02l1.97 1.28c-1.06 1.8-3.16 3.08-5.93 3.08Zm-4.2-8.45h8.16c-.03-1.94-1.67-3.59-3.96-3.59-2.31 0-3.8 1.51-4.2 3.59Z"/></svg>`;
+
+// ---------- État et API ----------
+const S = { user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+
+async function api(route, body) {
+  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
+  let res;
+  try { res = await fetch(`api/?r=${route}`, { credentials: 'same-origin', ...opt }); } catch { throw new Error('Connexion au serveur impossible.'); }
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 401 && S.user) { S.user = null; boot(); }
+  if (!res.ok) throw new Error(json.error || 'Erreur inattendue.');
+  return json;
+}
+function toast(msg, isError = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (isError ? ' err' : '');
+  t.textContent = msg;
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), isError ? 7000 : 4500);
+}
+const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
+async function reload() { S.data = await api('data'); render(); }
+const save = async (entity, row) => { await api('save', { entity, row }); await reload(); };
+const D = () => S.data;
+const clientById = (id) => D().clients.find((c) => c.id === id);
+const snap = () => D().settings.snapshot || null;
+
+// Les styles dynamiques passent par le CSSOM (la politique de sécurité interdit les attributs style).
+function applyDynamicStyles(root) {
+  $$('[data-h]', root).forEach((el) => { el.style.height = el.dataset.h + 'px'; });
+  $$('[data-w]', root).forEach((el) => { el.style.width = el.dataset.w + '%'; });
+  $$('[data-logo]', root).forEach((el) => { const c = clientById(Number(el.dataset.logo)); if (c && c.logo) el.style.backgroundImage = `url("${c.logo}")`; });
+}
+
+// ---------- Fragments ----------
+const avatar = (c, cls = '') => c
+  ? `<span class="avatar ${esc(c.tone)} ${c.logo ? 'has-logo' : ''} ${cls}" ${c.logo ? `data-logo="${c.id}"` : ''} title="${esc(c.name)}">${esc(c.initials)}</span>`
+  : `<span class="avatar dark ${cls}">?</span>`;
+const badge = (label, tone = '') => `<span class="badge ${tone}">${esc(label)}</span>`;
+const INV_STATUS = { brouillon: ['Brouillon', ''], a_facturer: ['À facturer', 'info'], envoyee: ['En attente', 'accent'], payee: ['Payée', ''], annulee: ['Annulée', ''] };
+const CLIENT_STATUS = { actif: ['Actif', 'info'], impaye: ['Impayé', 'accent'], relance: ['Relance', 'accent'], inactif: ['Inactif', ''] };
+const COLS = [['todo', 'À faire'], ['doing', 'En cours'], ['review', 'En validation'], ['done', 'Terminé']];
+const TAGS = { 'Priorité haute': 'accent', 'Normale': '', 'En cours': 'info', 'Attente client': 'info', 'À facturer': '', 'Facturé': '' };
+function ageBadge(iso) {
+  const n = daysSince(iso);
+  return n > 60 ? badge('+ 60 jours', 'accent') : n > 30 ? badge('+ 30 jours', 'accent') : badge('À échéance');
+}
+const toSend = () => D().invoices.filter((i) => i.status === 'brouillon' || i.status === 'a_facturer').sort((a, b) => a.id - b.id);
+const pending = () => D().invoices.filter((i) => i.status === 'envoyee').sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+const invoiceRow = (i, withDate = false, withAge = false) => {
+  const c = clientById(i.client_id);
+  const [lab, tone] = INV_STATUS[i.status] || [i.status, ''];
+  return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}">${avatar(c)}
+    <span class="stack"><span class="label-m">${esc(c ? c.name : 'Client supprimé')}</span><span class="caption">${esc(i.label || (i.number ? 'n° ' + i.number : ''))}</span></span>
+    ${withDate ? `<span class="date">${dShort(i.date)}</span>` : ''}<span class="amount num">${eur(i.amount_ht)}</span>${withAge ? ageBadge(i.date) : badge(lab, tone)}</button>`;
+};
+const optRow = (o, n) => `<div class="list-row ${o.done ? 'is-done' : ''}"><span class="rank">${n}</span>
+  <span class="stack"><span class="label-m">${esc(o.title)}</span><span class="caption">${esc(o.detail)}</span></span>
+  <span class="gain">${esc(o.gain)}</span>
+  <button class="check" role="checkbox" aria-checked="${o.done ? 'true' : 'false'}" aria-label="Marquer « ${esc(o.title)} » comme fait" data-act="toggle-opt" data-id="${o.id}">${icon('check')}</button></div>`;
+const kpi = (label, value, detail) => `<div class="card kpi grow"><p class="overline">${esc(label)}</p><p class="display-m num">${esc(value)}</p><p class="muted">${esc(detail)}</p></div>`;
+const topbar = (title, sub, actions = '') => `<header class="topbar"><div class="titles"><h1 class="h-l">${esc(title)}</h1><p class="muted">${esc(sub)}</p></div><div class="actions">${actions}</div></header>`;
+const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
+
+// ---------- Écrans publics ----------
+function viewLogin() {
+  return `<div class="login"><i class="halo h1"></i><i class="halo h2"></i><div class="login-photo">
+      <div class="tile logo-tile">${LOGO}</div>
+      <div class="tile t1">${icon('plus')}<p class="h-m">Chiffre d'affaires,<br>clients et projets.</p></div>
+      <div class="tile t2"><p class="overline">${new Date().getFullYear()}</p><p class="display-m">Cété Studio</p></div>
+    </div>
+    <div class="login-panel">
+      <div class="card login-card">${LOGO}
+        <div><h1 class="display-m">Connexion</h1><p class="muted" id="login-sub">Accède à ton espace Cété : chiffre d'affaires, comptabilité, clients et projets.</p></div>
+        <form id="login-form" novalidate><div class="fields">
+          <label class="field"><span>E-mail</span><input class="input" type="email" name="email" autocomplete="username" required autofocus></label>
+          <label class="field"><span>Mot de passe</span><input class="input" type="password" name="password" autocomplete="current-password" required></label></div>
+          <div class="line"><label class="remember"><input type="checkbox" name="remember"> Rester connecté</label><button type="button" class="link" data-act="forgot">Mot de passe oublié ?</button></div>
+          <p class="error" role="alert"></p>
+          <button class="btn block" type="submit">Se connecter</button></form>
+      </div></div></div>`;
+}
+function viewSetup() {
+  return `<div class="login"><div class="login-panel"><i class="halo h1"></i><i class="halo h2"></i>
+    <div class="card login-card">${LOGO}
+      <div><h1 class="display-m">Installation</h1><p class="muted">À faire une seule fois : relie la base de données de l'hébergement et crée ton compte.</p></div>
+      <form id="setup-form" novalidate><div class="fields">
+        <p class="overline">Base de données MySQL</p>
+        <label class="field"><span>Serveur (ex. xxxx.mysql.db)</span><input class="input" name="db_host" required autocomplete="off"></label>
+        <label class="field"><span>Nom de la base</span><input class="input" name="db_name" required autocomplete="off"></label>
+        <label class="field"><span>Utilisateur</span><input class="input" name="db_user" required autocomplete="off"></label>
+        <label class="field"><span>Mot de passe de la base</span><input class="input" type="password" name="db_pass" required autocomplete="off"></label>
+        <p class="overline">Ton compte</p>
+        <label class="field"><span>Nom</span><input class="input" name="name" required autocomplete="name"></label>
+        <label class="field"><span>E-mail</span><input class="input" type="email" name="email" required autocomplete="username"></label>
+        <label class="field"><span>Mot de passe (12 caractères minimum)</span><input class="input" type="password" name="password" required minlength="12" autocomplete="new-password"></label></div>
+        <p class="error" role="alert"></p>
+        <button class="btn block" type="submit">Installer</button></form>
+    </div></div></div>`;
+}
+
+// ---------- Écrans de l'application ----------
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['configuration', 'Configuration', 'settings']];
+const route = () => { const r = location.hash.replace(/^#\/?/, '').split('/')[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
+function shell(content) {
+  const r = route();
+  const u = S.user;
+  const ini = u.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  return `<div class="shell"><aside class="sidebar"><a class="logo-wrap" href="#/dashboard" aria-label="Accueil">${LOGO}</a>
+    <nav aria-label="Navigation principale">${NAV.map(([id, label, ic]) => `<a class="nav-item" href="#/${id}" ${r === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('')}</nav>
+    <div class="spacer"></div>
+    <div class="user"><span class="avatar taupe">${esc(ini)}</span><div class="who"><p class="label-s">${esc(u.name)}</p><p class="caption">${esc(D().settings.company?.name || 'Cété Studio')}</p></div>
+      <button class="icon-btn" data-act="logout" aria-label="Se déconnecter" title="Se déconnecter">${icon('logout')}</button></div>
+  </aside><main class="main">${content}</main></div>`;
+}
+
+function metrics() {
+  const s = snap();
+  if (!s) return null;
+  const now = new Date(s.asOf);
+  const y = s.year, m = y === now.getFullYear() ? now.getMonth() : 11;
+  const cur = s.months[y] || Array(12).fill(0), prev = s.months[y - 1] || null;
+  const total = sum(cur), prevTotal = prev ? sum(prev) : 0;
+  const full = sum(cur.slice(0, m)), samePrev = prev ? sum(prev.slice(0, m)) : 0;
+  return { s, now, y, m, cur, prev, total, prevTotal, pace: m ? full * 12 / m : 0, delta: samePrev ? (full - samePrev) / samePrev : null };
+}
+function readingLabel(s) {
+  const d = new Date(s.asOf);
+  const time = `${d.getHours()} h ${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toDateString() === new Date().toDateString() ? `dernière lecture Tiime à ${time}` : `dernière lecture Tiime le ${d.getDate()} ${MONTHS[d.getMonth()]} à ${time}`;
+}
+
+function viewDashboard() {
+  const k = metrics();
+  const d = new Date();
+  const dateLabel = cap(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
+  const pendingSync = D().settings.sync_request?.requestedAt;
+  const head = topbar(`Bonjour ${S.user.name.split(' ')[0]}`, `${dateLabel} · ${k ? readingLabel(k.s) : 'aucune lecture Tiime pour le moment'}`,
+    `<button class="btn secondary" data-act="sync" ${pendingSync ? 'disabled' : ''}>${pendingSync ? 'Mise à jour demandée' : 'Mettre à jour depuis Tiime'}</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`);
+  let hero = `<section class="card hero grow"><p class="overline">Chiffre d'affaires HT</p>${empty("Les chiffres apparaîtront après la première lecture de Tiime.")}</section>`;
+  let side = '';
+  if (k) {
+    const max = Math.max(...k.cur, 1), maxIdx = k.cur.indexOf(Math.max(...k.cur));
+    const ratio = k.prevTotal ? k.total / k.prevTotal : 0;
+    hero = `<section class="card hero grow"><div class="top"><p class="overline">Chiffre d'affaires HT ${k.y}</p>${k.delta === null ? '' : badge(`${k.delta < 0 ? '−' : '+'}${Math.abs(Math.round(k.delta * 100))} % face à ${k.y - 1}`, 'accent')}</div>
+      <p class="display-xl num">${eur(k.total)}</p>
+      <div class="progress" role="img" aria-label="${Math.round(ratio * 100)} % du niveau ${k.y - 1}"><i data-w="${Math.min(ratio * 100, 100).toFixed(1)}"></i></div>
+      <p class="muted">${k.prevTotal ? `${Math.round(ratio * 100)} % du niveau ${k.y - 1} (${eur(k.prevTotal)}). ` : ''}Rythme annuel : ${eur(k.pace)}.</p>
+      <div class="bars">${k.cur.map((v, i) => `<div class="m ${i === k.m ? 'now' : i === maxIdx ? 'max' : ''}" title="${cap(MONTHS[i])} : ${eur(v)}"><i data-h="${Math.max(4, Math.round(v / max * 120))}"></i><span class="caption">${MONTHS[i][0].toUpperCase()}</span></div>`).join('')}</div></section>`;
+    side = `<div class="col kpis-side">${kpi('À encaisser', eur(k.s.dueTTC), 'TTC, dû par les clients')}${kpi('Trésorerie', eur(k.s.treso), 'Solde bancaire')}${kpi('Ce mois', eur(k.cur[k.m]), k.m ? `${eur(k.cur[k.m - 1])} en ${MONTHS[k.m - 1]}` : `${cap(MONTHS[k.m])} en cours`)}</div>`;
+  }
+  const send = toSend();
+  const owing = D().clients.filter((c) => c.encours > 0).sort((a, b) => b.encours - a.encours).slice(0, 3);
+  const owingRow = (c) => {
+    const inv = pending().filter((i) => i.client_id === c.id);
+    const oldest = inv[0];
+    const detail = inv.length ? `${inv.length} facture${inv.length > 1 ? 's' : ''}${oldest?.date ? `, la plus ancienne ${/^[aeo]/.test(MONTHS[parseDate(oldest.date).getMonth()]) ? "d'" : 'de '}${MONTHS[parseDate(oldest.date).getMonth()]}` : ''}` : 'Encours HT';
+    return `<a class="list-row" href="#/clients" data-act="open-client" data-id="${c.id}">${avatar(c)}<span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${esc(detail)}</span></span>
+      <span class="amount num">${eur(c.encours)}</span>${oldest ? ageBadge(oldest.date) : badge('À relancer', 'accent')}</a>`;
+  };
+  const opts = D().optimisations.filter((o) => !o.done).slice(0, 4);
+  const tasks = [...D().tasks.filter((t) => t.col === 'todo' || t.col === 'doing').sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9')).slice(0, 3), ...D().tasks.filter((t) => t.col === 'done').slice(0, 1)];
+  const taskRow = (t) => {
+    const c = clientById(t.client_id), done = t.col === 'done';
+    const b = done ? badge('Terminé') : t.tag === 'Priorité haute' ? badge('Urgent', 'accent') : t.col === 'doing' ? badge('En cours', 'info') : t.col === 'review' ? badge('En validation', 'info') : badge('À faire');
+    return `<div class="list-row ${done ? 'is-done' : ''}"><button class="check" role="checkbox" aria-checked="${done}" aria-label="Terminer « ${esc(t.title)} »" data-act="toggle-task" data-id="${t.id}">${icon('check')}</button>
+      <span class="stack"><span class="label-m">${esc(t.title)}</span><span class="caption">${esc(c?.name || '')} · ${done ? 'terminé' : t.due_date ? 'échéance ' + dShort(t.due_date, false) : 'sans échéance'}</span></span>${b}</div>`;
+  };
+  return head + `<div class="row">${hero}${side}</div>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Factures à envoyer</h2><span class="aside">${send.length} facture${send.length > 1 ? 's' : ''} · ${eur(sum(send.map((i) => i.amount_ht)))}</span></div>${send.map((i) => invoiceRow(i)).join('') || empty('Rien à envoyer.')}</section>
+      <section class="card grow"><div class="card-head"><h2 class="h-s">Relances à faire</h2><span class="aside">${k?.s.unpaidHT != null ? eur(k.s.unpaidHT) + ' HT en attente' : ''}</span></div>${owing.map(owingRow).join('') || empty('Aucun encours client.')}</section></div>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Optimisations</h2><a class="aside" href="#/comptabilite">Voir les ${D().optimisations.length}</a></div>${opts.map((o) => optRow(o, D().optimisations.indexOf(o) + 1)).join('') || empty('Toutes les actions sont faites.')}</section>
+      <section class="card grow"><div class="card-head"><h2 class="h-s">Tâches en cours</h2><a class="aside" href="#/projets">Ouvrir le kanban</a></div>${tasks.map(taskRow).join('') || empty('Aucune tâche.')}</section></div>`;
+}
+
+function viewCompta() {
+  const k = metrics(), s = k?.s || {};
+  const tx = D().transactions.filter((t) => S.txFilter === 'all' || (S.txFilter === 'in') === (t.amount > 0));
+  const txRow = (t) => `<button class="list-row" data-act="edit-tx" data-id="${t.id}"><span class="round">${icon(t.amount > 0 ? 'arrow-in' : 'arrow-out')}</span>
+    <span class="stack"><span class="label-m">${esc(t.label)}</span><span class="caption">${esc(t.category)}</span></span><span class="date">${dShort(t.date)}</span>
+    <span class="amount num ${t.amount > 0 ? '' : 'muted'}">${t.amount > 0 ? '+' : ''}${eur(t.amount, true)}</span></button>`;
+  const subs = D().subscriptions;
+  const subRow = (x) => `<div class="list-row"><span class="avatar dark">${esc(x.name[0]?.toUpperCase() || '?')}</span><button class="stack" data-act="edit-sub" data-id="${x.id}"><span class="label-m">${esc(x.name)}</span><span class="caption">${esc(x.usage_label)}</span></button>
+    <span class="amount num">${eur(x.amount, true)}</span><button class="toggle" role="switch" aria-checked="${x.active ? 'true' : 'false'}" aria-label="Abonnement ${esc(x.name)} actif" data-act="toggle-sub" data-id="${x.id}"></button></div>`;
+  const pend = pending(), send = toSend();
+  const filter = (id, label) => `<button class="badge ${S.txFilter === id ? 'light' : ''}" data-act="tx-filter" data-id="${id}" aria-pressed="${S.txFilter === id}">${label}</button>`;
+  const legal = D().settings.company?.legal;
+  return topbar('Comptabilité', `Exercice ${k?.y || new Date().getFullYear()}${legal ? ' · ' + legal : ''} · données Tiime`, `<button class="btn secondary" data-act="export">Exporter</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`)
+    + `<div class="row">${kpi('Trésorerie', s.treso != null ? eur(s.treso) : '—', s.asOf ? `Solde bancaire au ${dShort(s.asOf.slice(0, 10), false)}` : 'Solde bancaire')}${kpi('À encaisser', s.dueTTC != null ? eur(s.dueTTC) : '—', 'TTC, dû par les clients')}${kpi(`URSSAF ${k?.y || ''}`, s.urssaf != null ? eur(s.urssaf) : '—', s.urssafDetail || 'Prélevé sur l\'exercice')}${kpi('TVA à reverser', s.tvaEst != null ? eur(s.tvaEst) : '—', s.tvaDetail || 'Estimation Tiime')}</div>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><button class="aside" data-act="new-tx">Ajouter</button></div>
+        <div class="row" data-filters>${filter('all', 'Toutes')}${filter('in', 'Entrantes')}${filter('out', 'Sortantes')}</div>${tx.map(txRow).join('') || empty('Aucune transaction.')}</section>
+      <section class="card subs"><div class="card-head"><h2 class="h-s">Abonnements en cours</h2><span class="aside">${eur(sum(subs.filter((x) => x.active).map((x) => x.amount)))} / mois</span></div>${subs.map(subRow).join('') || empty('Aucun abonnement.')}
+        <button class="kadd" data-act="new-sub">${icon('plus')}Ajouter un abonnement</button></section></div>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Factures en attente</h2><span class="aside">${s.unpaidHT != null ? eur(s.unpaidHT) : eur(sum(pend.map((i) => i.amount_ht)))} HT</span></div>${pend.map((i) => invoiceRow(i, true, true)).join('') || empty('Aucune facture en attente.')}</section>
+      <section class="card grow"><div class="card-head"><h2 class="h-s">Factures à envoyer</h2><span class="aside">${eur(sum(send.map((i) => i.amount_ht)))} HT</span></div>${send.map((i) => invoiceRow(i)).join('') || empty('Rien à envoyer.')}</section></div>
+    <section class="card"><div class="card-head"><h2 class="h-s">Optimisations par ordre de priorité</h2><button class="aside" data-act="new-opt">${D().optimisations.length} actions · ajouter</button></div>${D().optimisations.map((o, i) => optRow(o, i + 1)).join('') || empty('Aucune action.')}</section>`;
+}
+
+function viewClients() {
+  const list = D().clients;
+  if (!clientById(S.clientId)) S.clientId = list[0]?.id || null;
+  const k = metrics(), total = k?.total || sum(list.map((c) => c.ca)) || 1, year = k?.y || new Date().getFullYear();
+  const row = (c) => { const [lab, tone] = CLIENT_STATUS[c.status] || CLIENT_STATUS.actif; return `<button class="list-row client-row" role="row" aria-selected="${c.id === S.clientId}" data-act="select-client" data-id="${c.id}">${avatar(c)}
+    <span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${c.ca > 0 ? `${Math.round(c.ca / total * 100)} % du CA ${year}` : 'Pas de CA facturé en ' + year}</span></span>
+    <span class="c-ca label-m num">${eur(c.ca)}</span><span class="c-enc num">${eur(c.encours)}</span><span class="c-st">${badge(lab, tone)}</span></button>`; };
+  const c = clientById(S.clientId);
+  let detail = '';
+  if (c) {
+    const inv = D().invoices.filter((i) => i.client_id === c.id);
+    const [lab, tone] = CLIENT_STATUS[c.status] || CLIENT_STATUS.actif;
+    detail = `<aside class="card solid detail"><div class="head"><button data-act="logo" data-id="${c.id}" title="Changer le logo" aria-label="Changer le logo de ${esc(c.name)}">${avatar(c, 'lg')}</button>
+        <div class="stack"><h2 class="h-m">${esc(c.name)}</h2><p>${badge(lab === 'Actif' ? 'Client actif' : lab, tone)}</p></div><button class="aside label-s muted" data-act="edit-client" data-id="${c.id}">Modifier</button></div>
+      <div class="minis"><div class="mini"><span class="overline">CA ${year}</span><b class="num">${eur(c.ca)}</b></div><div class="mini"><span class="overline">Encours</span><b class="num">${eur(c.encours)}</b></div></div>
+      <label class="field"><span>Contact facturation</span><input class="input" data-change="client-contact" data-id="${c.id}" value="${esc(c.contact)}" placeholder="À renseigner"></label>
+      <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
+      ${inv.slice(0, 6).map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div>
+      <button class="btn block" data-act="new-invoice" data-id="${c.id}">Nouvelle facture pour ${esc(c.name)}</button></aside>`;
+  }
+  const billed = list.filter((x) => x.ca > 0).length;
+  return topbar('Clients', `${billed} client${billed > 1 ? 's' : ''} facturé${billed > 1 ? 's' : ''} en ${year} · reliés à leurs factures Tiime`, `<button class="btn secondary" data-act="import">Importer</button><button class="btn" data-act="new-client">Nouveau client</button>`)
+    + `<div class="row"><section class="card grow" role="table" aria-label="Base clients"><div class="card-head"><h2 class="h-s">Base clients</h2><span class="aside">Trié par CA ${year}</span></div>
+      <div class="table-head"><span class="overline stack">Client</span><span class="overline c-ca">CA ${year}</span><span class="overline c-enc">Encours</span><span class="overline c-st">Statut</span></div>
+      ${list.map(row).join('') || empty('Aucun client. Ajoute le premier avec « Nouveau client ».')}</section>${detail}</div>`;
+}
+
+function viewProjets() {
+  const all = D().tasks, tasks = S.boardFilter ? all.filter((t) => t.client_id === S.boardFilter) : all;
+  const card = (t) => {
+    const c = clientById(t.client_id);
+    const when = t.due_date ? `${t.col === 'review' ? 'Envoyé le' : t.col === 'done' ? 'Livré le' : 'Échéance'} ${dShort(t.due_date, false)}` : 'Sans échéance';
+    return `<button class="kcard" draggable="true" data-act="edit-task" data-id="${t.id}">${t.tag ? badge(t.tag, TAGS[t.tag] ?? '') : ''}<span class="h-s">${esc(t.title)}</span>
+      <span class="client">${avatar(c)}${esc(c?.name || '')}</span><span class="foot"><span class="caption">${when}</span><span class="label-m num">${t.amount != null ? eur(t.amount) : 'À chiffrer'}</span></span></button>`;
+  };
+  const options = D().clients.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  const form = (col) => `<form class="knew" data-form="new-task" data-col="${col}" novalidate><p class="h-s">Nouvelle tâche</p>
+    <label class="field"><span>Titre</span><input class="input" name="title" required placeholder="Bannière newsletter"></label>
+    <label class="field"><span>Client (obligatoire)</span><select class="input" name="client_id" required><option value="">Choisir un client</option>${options}</select></label>
+    <p class="caption">Une tâche ne peut pas être créée sans client.</p><p class="error" role="alert"></p>
+    <div class="acts"><button class="btn small" type="submit">Ajouter</button><button class="btn ghost small" type="button" data-act="cancel-task">Annuler</button></div></form>`;
+  const column = ([id, label]) => { const items = tasks.filter((t) => t.col === id); return `<section class="card kcol" data-col="${id}" aria-label="${label}"><div class="kcol-head"><h2 class="h-s">${label}</h2><span class="count">${items.length}</span>
+      <button class="icon-btn" data-act="add-task" data-id="${id}" aria-label="Ajouter une tâche dans ${label}">${icon('plus')}</button></div>
+      ${items.map(card).join('')}${S.newTaskCol === id ? form(id) : `<button class="kadd" data-act="add-task" data-id="${id}">${icon('plus')}Ajouter une tâche</button>`}</section>`; };
+  return topbar('Projets', `${all.length} tâche${all.length > 1 ? 's' : ''} · chaque tâche est reliée à un client`,
+    `<select class="input" data-change="board-filter" aria-label="Filtrer par client"><option value="0">Tous les clients</option>${D().clients.filter((c) => all.some((t) => t.client_id === c.id)).map((c) => `<option value="${c.id}" ${S.boardFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><button class="btn" data-act="add-task" data-id="todo">Nouvelle tâche</button>`)
+    + `<div class="board">${COLS.map(column).join('')}</div>`;
+}
+
+const COMPANY_FIELDS = [['name', 'Raison sociale'], ['legal', 'Forme juridique'], ['siren', 'SIREN'], ['vat', 'TVA intracommunautaire'], ['seat', 'Siège'], ['email', 'E-mail']];
+const BILLING_FIELDS = [['delay', 'Délai de paiement'], ['deposit', 'Acompte par défaut'], ['minimum', 'Minimum de facturation'], ['vat_rate', 'Taux de TVA']];
+function viewConfig() {
+  const st = D().settings, co = st.company || {}, bi = st.billing || {};
+  const fields = (group, defs, values) => defs.map(([k, label]) => `<label class="field"><span>${label}</span><input class="input" name="${group}.${k}" value="${esc(values[k] ?? '')}"></label>`).join('');
+  const conn = (st.connections || []).map((c, i) => `<div class="list-row"><span class="avatar dark">${esc(c.name[0])}</span><span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${esc(c.detail)}</span></span>
+    <span class="label-m">${c.on ? 'Connecté' : 'Désactivé'}</span><button type="button" class="toggle" role="switch" aria-checked="${c.on ? 'true' : 'false'}" aria-label="${esc(c.name)}" data-act="toggle-pref" data-group="connections" data-id="${i}"></button></div>`).join('');
+  const notif = (st.notifications || []).map((n, i) => `<div class="pref"><span class="stack"><span class="label-m">${esc(n.name)}</span><span class="caption">${esc(n.detail)}</span></span>
+    <button type="button" class="toggle" role="switch" aria-checked="${n.on ? 'true' : 'false'}" aria-label="${esc(n.name)}" data-act="toggle-pref" data-group="notifications" data-id="${i}"></button></div>`).join('');
+  return `<form id="config-form">${topbar('Configuration', 'Entreprise, facturation, connexions et notifications', `<button class="btn ghost" type="button" data-act="config-cancel">Annuler</button><button class="btn" type="submit">Enregistrer</button>`)}</form>
+    <div class="settings"><nav class="card subnav" aria-label="Sections">${[['entreprise', 'Entreprise'], ['facturation', 'Facturation'], ['connexions', 'Connexions'], ['notifications', 'Notifications'], ['compte', 'Compte et sécurité']].map(([id, l], i) => `<a href="#/configuration" data-act="scroll" data-id="${id}" class="${i ? '' : 'on'}">${l}</a>`).join('')}</nav>
+    <div class="col grow">
+      <section class="card" id="entreprise"><div class="card-head"><h2 class="h-s">Entreprise</h2></div><div class="form-grid">${fields('company', COMPANY_FIELDS, co)}</div></section>
+      <section class="card" id="facturation"><div class="card-head"><h2 class="h-s">Facturation</h2></div><div class="form-grid">${fields('billing', BILLING_FIELDS, bi)}</div></section>
+      <div class="row"><section class="card grow" id="connexions"><div class="card-head"><h2 class="h-s">Connexions</h2></div>${conn || empty('Aucune connexion déclarée.')}
+          <p class="note">Repères déclaratifs. Seule la lecture de Tiime alimente l'application, via la tâche planifiée de Claude.</p></section>
+        <section class="card grow" id="notifications"><div class="card-head"><h2 class="h-s">Notifications</h2></div>${notif || empty('Aucune préférence.')}
+          <p class="note">Préférences enregistrées. L'envoi d'e-mails n'est pas encore branché.</p></section></div>
+      <section class="card" id="compte"><div class="card-head"><h2 class="h-s">Compte et sécurité</h2><span class="aside">${esc(S.user.email)}</span></div>
+        <form id="account-form" class="form-grid" novalidate>
+          <label class="field"><span>Nom affiché</span><input class="input" name="name" value="${esc(S.user.name)}" autocomplete="name"></label>
+          <label class="field"><span>Mot de passe actuel</span><input class="input" type="password" name="current" autocomplete="current-password" required></label>
+          <label class="field"><span>Nouveau mot de passe (12 caractères minimum)</span><input class="input" type="password" name="password" autocomplete="new-password" minlength="12"></label>
+          <label class="field"><span>Confirmation</span><input class="input" type="password" name="confirm" autocomplete="new-password"></label>
+          <p class="error wide" role="alert"></p>
+          <div class="wide topbar"><div class="actions"><button class="btn secondary" type="submit">Mettre à jour le compte</button><button class="btn secondary" type="button" data-act="export-json">Exporter les données</button><button class="btn secondary" type="button" data-act="import">Importer des données</button></div>
+            <button class="btn danger" type="button" data-act="logout">Se déconnecter</button></div></form></section>
+    </div></div>`;
+}
+
+// ---------- Rendu ----------
+const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, configuration: viewConfig };
+function render() {
+  const app = $('#app');
+  const focusKey = document.activeElement?.dataset?.change;
+  app.innerHTML = shell(VIEWS[route()]());
+  applyDynamicStyles(app);
+  document.title = `${NAV.find((n) => n[0] === route())[1]} — Cété`;
+  if (S.newTaskCol) $('.knew input[name=title]')?.focus();
+  else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
+}
+
+// ---------- Fenêtres de saisie ----------
+function modal({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, onDelete, note }) {
+  const root = $('#modal-root');
+  const control = (f) => {
+    const v = values[f.name] ?? f.value ?? '';
+    if (f.type === 'select') return `<select class="input" name="${f.name}" ${f.required ? 'required' : ''}>${f.placeholder ? `<option value="">${f.placeholder}</option>` : ''}${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+    return `<input class="input" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''} placeholder="${esc(f.placeholder || '')}">`;
+  };
+  root.innerHTML = `<div class="modal-back"><form class="card modal" role="dialog" aria-modal="true" aria-label="${esc(title)}" novalidate><h2 class="h-m">${esc(title)}</h2>
+    <div class="form-grid">${fields.map((f) => `<label class="field ${f.wide ? 'wide' : ''}"><span>${esc(f.label)}</span>${control(f)}</label>`).join('')}</div>
+    ${note ? `<p class="caption">${esc(note)}</p>` : ''}<p class="error" role="alert"></p>
+    <div class="acts">${onDelete ? '<button type="button" class="btn danger small left" data-del>Supprimer</button>' : ''}<button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" type="submit">${esc(submit)}</button></div></form></div>`;
+  const form = $('form', root), close = () => { root.innerHTML = ''; };
+  const back = $('.modal-back', root);
+  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  $('[data-close]', root).onclick = close;
+  form.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  const fail = (e) => { $('.error', form).textContent = e.message; };
+  if (onDelete) {
+    let armed = false;
+    $('[data-del]', root).onclick = async (e) => {
+      if (!armed) { armed = true; e.target.textContent = 'Confirmer la suppression'; return; }
+      try { await onDelete(); close(); } catch (err) { fail(err); }
+    };
+  }
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!form.reportValidity()) return;
+    const out = Object.fromEntries(new FormData(form));
+    try { await onSubmit(out); close(); } catch (err) { fail(err); }
+  };
+  ($('input, select', form))?.focus();
+}
+const clientOptions = () => D().clients.map((c) => [c.id, c.name]);
+
+function invoiceModal(inv, clientId) {
+  if (!D().clients.length) return toast('Crée d\'abord un client : une facture est toujours reliée à un client.', true);
+  modal({ title: inv ? 'Facture' : 'Nouvelle facture', values: inv || { client_id: clientId || '', status: 'a_facturer', date: '' },
+    note: 'Aide-mémoire relié au client : la facture officielle reste émise dans Tiime.',
+    fields: [{ name: 'client_id', label: 'Client', type: 'select', options: clientOptions(), placeholder: 'Choisir un client', required: true, wide: true },
+      { name: 'label', label: 'Objet', wide: true, placeholder: 'Site vitrine, solde après acompte' }, { name: 'amount_ht', label: 'Montant HT (€)', type: 'number', step: '0.01', required: true },
+      { name: 'status', label: 'Statut', type: 'select', options: Object.entries(INV_STATUS).map(([k, v]) => [k, v[0]]) }, { name: 'number', label: 'Numéro (Tiime)' }, { name: 'date', label: 'Date', type: 'date' }],
+    onSubmit: (v) => save('invoices', { ...v, id: inv?.id }), onDelete: inv && (async () => { await api('delete', { entity: 'invoices', id: inv.id }); await reload(); }) });
+}
+function clientModal(c) {
+  modal({ title: c ? 'Modifier le client' : 'Nouveau client', values: c || { status: 'actif', tone: 'forest' },
+    fields: [{ name: 'name', label: 'Nom', required: true, wide: true }, { name: 'contact', label: 'Contact facturation' }, { name: 'email', label: 'E-mail', type: 'email' },
+      { name: 'status', label: 'Statut', type: 'select', options: Object.entries(CLIENT_STATUS).map(([k, v]) => [k, v[0]]) },
+      { name: 'tone', label: 'Couleur de la pastille', type: 'select', options: [['forest', 'Forest green'], ['taupe', 'Warm taupe'], ['light', 'Clair'], ['dark', 'Charcoal']] },
+      { name: 'initials', label: 'Initiales', placeholder: 'Automatiques' }],
+    note: c ? 'Supprimer un client supprime aussi ses factures et ses tâches. CA et encours viennent de Tiime.' : 'CA et encours seront renseignés par la lecture de Tiime.',
+    onSubmit: async (v) => { const r = await api('save', { entity: 'clients', row: { ...v, id: c?.id } }); S.clientId = Number(r.row.id); await reload(); },
+    onDelete: c && (async () => { await api('delete', { entity: 'clients', id: c.id }); S.clientId = null; await reload(); }) });
+}
+function taskModal(t) {
+  modal({ title: 'Tâche', values: { ...t, amount: t.amount ?? '' },
+    fields: [{ name: 'title', label: 'Titre', required: true, wide: true }, { name: 'client_id', label: 'Client (obligatoire)', type: 'select', options: clientOptions(), required: true },
+      { name: 'col', label: 'Colonne', type: 'select', options: COLS }, { name: 'tag', label: 'Étiquette', type: 'select', options: [['', 'Aucune'], ...Object.keys(TAGS).map((x) => [x, x])] },
+      { name: 'due_date', label: 'Échéance ou date', type: 'date' }, { name: 'amount', label: 'Montant HT (€), vide = à chiffrer', type: 'number', step: '0.01' }],
+    onSubmit: (v) => save('tasks', { ...v, id: t.id }), onDelete: async () => { await api('delete', { entity: 'tasks', id: t.id }); await reload(); } });
+}
+function simpleModal(entity, title, fields, row, defaults = {}) {
+  modal({ title, values: row || defaults, fields, onSubmit: (v) => save(entity, { ...v, id: row?.id }),
+    onDelete: row && (async () => { await api('delete', { entity, id: row.id }); await reload(); }) });
+}
+const TX_FIELDS = [{ name: 'label', label: 'Libellé', required: true, wide: true }, { name: 'category', label: 'Catégorie', wide: true }, { name: 'date', label: 'Date', type: 'date', required: true }, { name: 'amount', label: 'Montant TTC (négatif = sortie)', type: 'number', step: '0.01', required: true }];
+const SUB_FIELDS = [{ name: 'name', label: 'Service', required: true }, { name: 'amount', label: 'Montant mensuel (€)', type: 'number', step: '0.01', required: true }, { name: 'usage_label', label: 'Usage', wide: true }];
+const OPT_FIELDS = [{ name: 'title', label: 'Action', required: true, wide: true }, { name: 'detail', label: 'Détail', wide: true }, { name: 'gain', label: 'Enjeu', placeholder: '700 à 1 000 €' }, { name: 'position', label: 'Rang', type: 'number', step: '1' }];
+
+// ---------- Import et export ----------
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && isNaN(Number(s))) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+function exportCsv() {
+  const rows = [['Type', 'Date', 'Numéro', 'Client ou libellé', 'Objet ou catégorie', 'Montant', 'Statut']];
+  D().invoices.forEach((i) => rows.push(['Facture', i.date || '', i.number, clientById(i.client_id)?.name || '', i.label, String(i.amount_ht).replace('.', ','), INV_STATUS[i.status]?.[0] || i.status]));
+  D().transactions.forEach((t) => rows.push(['Transaction', t.date, '', t.label, t.category, String(t.amount).replace('.', ','), '']));
+  download(`cete-comptabilite-${isoToday()}.csv`, '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+function exportJson() {
+  const name = (id) => clientById(id)?.name || '';
+  const d = D();
+  const out = { clients: d.clients.map(({ id, ...c }) => c), invoices: d.invoices.map(({ id, client_id, ...i }) => ({ client: name(client_id), ...i })), tasks: d.tasks.map(({ id, client_id, ...t }) => ({ client: name(client_id), ...t })),
+    transactions: d.transactions.map(({ id, ...t }) => t), subscriptions: d.subscriptions.map(({ id, ...x }) => x), optimisations: d.optimisations.map(({ id, ...o }) => o),
+    settings: { company: d.settings.company, billing: d.settings.billing, connections: d.settings.connections, notifications: d.settings.notifications }, snapshot: d.settings.snapshot };
+  download(`cete-donnees-${isoToday()}.json`, JSON.stringify(out, null, 1), 'application/json');
+}
+function pickFile(accept) {
+  return new Promise((resolve) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => resolve(i.files[0] || null); i.click(); });
+}
+async function importFile() {
+  const file = await pickFile('.json,.csv,application/json,text/csv');
+  if (!file) return;
+  const text = await file.text();
+  if (/\.json$/i.test(file.name)) {
+    const data = JSON.parse(text);
+    await api('import', data);
+    await reload();
+    return toast('Données importées. Le contenu précédent des listes fournies a été remplacé.');
+  }
+  // CSV clients : nom ; contact ; e-mail (une ligne par client, en-tête facultatif)
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).map((l) => l.split(/[;,]/).map((c) => c.trim().replace(/^"|"$/g, ''))).filter((l) => l[0]);
+  if (/^(nom|name|client)$/i.test(lines[0]?.[0] || '')) lines.shift();
+  const known = new Set(D().clients.map((c) => c.name.toLowerCase()));
+  let n = 0;
+  for (const [name, contact = '', email = ''] of lines) {
+    if (known.has(name.toLowerCase())) continue;
+    await api('save', { entity: 'clients', row: { name, contact, email } }); n++;
+  }
+  await reload();
+  toast(`${n} client${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''}${lines.length - n ? `, ${lines.length - n} déjà présent${lines.length - n > 1 ? 's' : ''}` : ''}.`);
+}
+async function pickLogo(id) {
+  const file = await pickFile('image/png,image/jpeg,image/webp,image/svg+xml');
+  if (!file) return;
+  if (file.size > 280000) return toast('Logo trop lourd : 280 Ko maximum.', true);
+  const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+  await save('clients', { id, logo: dataUrl });
+}
+
+// ---------- Actions ----------
+const byId = (list, id) => D()[list].find((x) => x.id === Number(id));
+const ACTIONS = {
+  logout: async () => { await api('logout', {}); S.user = null; S.data = null; boot(); },
+  forgot: () => { $('#login-sub').textContent = 'Le mot de passe se change dans Configuration une fois connecté. S\'il est perdu, il faut réinitialiser le compte depuis l\'hébergement (voir README).'; },
+  sync: async () => { await api('sync_request', {}); await reload(); toast('Demande enregistrée. Claude relit Tiime au prochain passage de la tâche planifiée, puis les chiffres se mettent à jour ici.'); },
+  'new-invoice': (id) => invoiceModal(null, Number(id) || null),
+  'edit-invoice': (id) => invoiceModal(byId('invoices', id)),
+  'toggle-opt': (id) => { const o = byId('optimisations', id); return save('optimisations', { id: o.id, done: o.done ? 0 : 1 }); },
+  'toggle-task': (id) => { const t = byId('tasks', id); return save('tasks', { id: t.id, col: t.col === 'done' ? 'doing' : 'done' }); },
+  'open-client': (id) => { S.clientId = Number(id); },
+  'select-client': (id) => { S.clientId = Number(id); render(); },
+  'new-client': () => clientModal(null),
+  'edit-client': (id) => clientModal(byId('clients', id)),
+  logo: (id) => pickLogo(Number(id)),
+  import: importFile,
+  export: exportCsv,
+  'export-json': exportJson,
+  'tx-filter': (id) => { S.txFilter = id; render(); },
+  'new-tx': () => simpleModal('transactions', 'Nouvelle transaction', TX_FIELDS, null, { date: isoToday() }),
+  'edit-tx': (id) => simpleModal('transactions', 'Transaction', TX_FIELDS, byId('transactions', id)),
+  'new-sub': () => simpleModal('subscriptions', 'Nouvel abonnement', SUB_FIELDS, null, { active: 1 }),
+  'edit-sub': (id) => simpleModal('subscriptions', 'Abonnement', SUB_FIELDS, byId('subscriptions', id)),
+  'toggle-sub': (id) => { const x = byId('subscriptions', id); return save('subscriptions', { id: x.id, active: x.active ? 0 : 1 }); },
+  'new-opt': () => simpleModal('optimisations', 'Nouvelle action', OPT_FIELDS, null, { position: D().optimisations.length + 1 }),
+  'add-task': (id) => { if (!D().clients.length) return toast('Crée d\'abord un client : chaque tâche est reliée à un client.', true); S.newTaskCol = id; render(); },
+  'cancel-task': () => { S.newTaskCol = null; render(); },
+  'edit-task': (id) => taskModal(byId('tasks', id)),
+  'toggle-pref': async (id, el) => { const list = D().settings[el.dataset.group]; list[Number(id)].on = !list[Number(id)].on; await api('settings', { k: el.dataset.group, v: list }); render(); },
+  'config-cancel': () => reload(),
+  scroll: (id, el) => { $$('.subnav a').forEach((a) => a.classList.toggle('on', a === el)); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = ACTIONS[el.dataset.act];
+  if (!act) return;
+  if (el.dataset.act === 'scroll') e.preventDefault();
+  guard(act)(el.dataset.id, el);
+});
+document.addEventListener('change', guard(async (e) => {
+  const el = e.target.closest('[data-change]');
+  if (!el) return;
+  if (el.dataset.change === 'board-filter') { S.boardFilter = Number(el.value); render(); }
+  if (el.dataset.change === 'client-contact') { await save('clients', { id: Number(el.dataset.id), contact: el.value }); toast('Contact enregistré.'); }
+}));
+document.addEventListener('submit', guard(async (e) => {
+  const form = e.target;
+  if (form.closest('#modal-root')) return;
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(form));
+  const err = $('.error', form);
+  const show = (m) => { if (err) err.textContent = m; else toast(m, true); };
+  try {
+    if (form.id === 'login-form') {
+      const r = await api('login', { email: v.email, password: v.password, remember: !!v.remember });
+      S.user = r.user; S.csrf = r.csrf; S.data = await api('data'); render();
+    } else if (form.id === 'setup-form') {
+      if (!form.reportValidity()) return;
+      await api('setup', v);
+      toast('Installation terminée. Connecte-toi avec ton nouveau compte.');
+      boot();
+    } else if (form.dataset.form === 'new-task') {
+      if (!v.client_id) return show('Choisis un client : une tâche ne peut pas être créée sans client.');
+      if (!v.title.trim()) return show('Indique un titre.');
+      const col = form.dataset.col;
+      await api('save', { entity: 'tasks', row: { title: v.title, client_id: v.client_id, col, tag: col === 'doing' ? 'En cours' : 'Normale', position: D().tasks.length + 1 } });
+      S.newTaskCol = null; await reload();
+    } else if (form.id === 'config-form') {
+      const st = { company: {}, billing: {} };
+      $$('.settings input[name*="."]').forEach((i) => { const [g, k] = i.name.split('.'); st[g][k] = i.value.trim(); });
+      await api('settings', { k: 'company', v: st.company });
+      await api('settings', { k: 'billing', v: st.billing });
+      await reload(); toast('Configuration enregistrée.');
+    } else if (form.id === 'account-form') {
+      if (v.password && v.password !== v.confirm) return show('La confirmation ne correspond pas au nouveau mot de passe.');
+      await api('account', { name: v.name, current: v.current, password: v.password });
+      S.user.name = v.name.trim() || S.user.name; render(); toast('Compte mis à jour.');
+    }
+  } catch (ex) { show(ex.message); }
+}));
+
+// Glisser-déposer du kanban
+let dragId = null;
+document.addEventListener('dragstart', (e) => { const c = e.target.closest?.('.kcard'); if (!c) return; dragId = Number(c.dataset.id); c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragId)); });
+document.addEventListener('dragend', () => { dragId = null; $$('.dragging, .over').forEach((x) => x.classList.remove('dragging', 'over')); });
+document.addEventListener('dragover', (e) => { const col = e.target.closest?.('.kcol'); if (!col || !dragId) return; e.preventDefault(); $$('.kcol.over').forEach((x) => x !== col && x.classList.remove('over')); col.classList.add('over'); });
+document.addEventListener('drop', guard(async (e) => {
+  const col = e.target.closest?.('.kcol');
+  if (!col || !dragId) return;
+  e.preventDefault();
+  const id = dragId, target = col.dataset.col;
+  const before = e.target.closest('.kcard');
+  const ids = $$('.kcard', col).map((c) => Number(c.dataset.id)).filter((x) => x !== id);
+  const at = before ? ids.indexOf(Number(before.dataset.id)) : -1;
+  if (at >= 0) ids.splice(at, 0, id); else ids.push(id);
+  await api('reorder', { items: ids.map((x, i) => ({ id: x, col: target, position: i + 1 })) });
+  await reload();
+}));
+
+// Point d'entrée de la lecture Tiime (appelé par la tâche planifiée depuis la session connectée).
+window.ceteSync = async (payload) => { const r = await api('sync', payload); await reload(); return r; };
+window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null;
+
+window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; render(); window.scrollTo(0, 0); } });
+
+async function boot() {
+  const app = $('#app');
+  try {
+    const st = await api('status');
+    S.user = st.user; S.csrf = st.csrf;
+    if (!st.installed) { app.innerHTML = viewSetup(); return; }
+    if (!st.user) { app.innerHTML = viewLogin(); return; }
+    S.data = await api('data');
+    render();
+  } catch (e) { app.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+}
+boot();
+})();

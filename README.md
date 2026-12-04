@@ -1,0 +1,52 @@
+# Environnement Cete
+
+Outil de gestion interne de Cété Studio : chiffre d'affaires, comptabilité, base clients, kanban projets et configuration.
+Interface issue des maquettes Figma « Environement Cete » (Be Vietnam Pro, interface sombre, effet verre).
+
+Le dépôt ne contient que le code. Aucune donnée (clients, factures, chiffres) ni aucun identifiant n'y figure : tout est dans la base MySQL de l'hébergement.
+
+## Technique
+
+- **Front** : HTML, CSS et JavaScript sans dépendance ni étape de build (`index.html`, `assets/`).
+- **API** : PHP 8.1+ et PDO (`api/index.php`, `api/lib.php`), réponses JSON.
+- **Base** : MySQL (hébergement mutualisé OVH). Les tables sont créées à l'installation.
+- **Sécurité** : mot de passe haché (`password_hash`), session en cookie `HttpOnly` / `Secure` / `SameSite=Lax`, jeton anti-CSRF sur chaque écriture, limitation des tentatives de connexion, en-têtes CSP, `.htaccess` qui bloque `.git`, `config.php` et les sources internes.
+
+## Installation
+
+1. Déployer le dépôt à la racine du site (multisite OVH, déploiement Git).
+2. Créer une base MySQL dans l'espace client OVH.
+3. Ouvrir le site : l'écran d'installation demande le serveur (`xxxx.mysql.db`), le nom, l'utilisateur et le mot de passe de la base, puis crée le compte.
+4. L'installation écrit `config.php` sur le serveur (ignoré par Git) et ne peut plus être relancée ensuite.
+
+Mot de passe perdu : vider la table `users` (phpMyAdmin), supprimer `config.php` sur l'hébergement, puis refaire l'installation. Les données sont conservées.
+
+## Données Tiime
+
+L'hébergement ne lit pas Tiime lui-même. Une lecture est poussée depuis une session connectée :
+
+```js
+await window.ceteSync({
+  asOf: "2026-12-04T13:45:00+01:00", year: 2026,
+  months: { 2026: [/* 12 montants HT */], 2025: [/* 12 montants HT */] },
+  treso: 0, dueTTC: 0, unpaidHT: 0, tvaEst: 0, urssaf: 0,
+  clients: [["Nom du client", 0]],          // CA HT de l'année
+  unpaid: [["Nom du client", 0]],           // encours HT
+  invoices: [{ number: "432", client: "Nom", label: "", date: "2026-12-04", amount_ht: 0, status: "envoyee" }],
+  transactions: [{ date: "2026-12-04", label: "", category: "", amount: 0 }]
+});
+```
+
+Le bouton « Mettre à jour depuis Tiime » enregistre une demande, lisible avec `window.ceteSyncRequested()`.
+Statuts de facture : `brouillon`, `a_facturer`, `envoyee`, `payee`, `annulee`.
+
+## Import et export
+
+Configuration > Compte et sécurité : export JSON complet, import JSON (remplace les listes fournies).
+Clients > Importer : CSV `nom;contact;e-mail`.
+
+## Développement local
+
+```sh
+CETE_SQLITE=/tmp/cete.sqlite php -S 127.0.0.1:8765
+```

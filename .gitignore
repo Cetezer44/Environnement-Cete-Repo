@@ -1,0 +1,4 @@
+# Configuration générée par l'installation (identifiants de la base) : jamais dans le dépôt
+config.php
+*.sqlite
+.DS_Store
