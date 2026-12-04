@@ -103,7 +103,7 @@ const optRow = (o, n) => `<div class="list-row ${o.done ? 'is-done' : ''}"><span
   <button class="check" role="checkbox" aria-checked="${o.done ? 'true' : 'false'}" aria-label="Marquer « ${esc(o.title)} » comme fait" data-act="toggle-opt" data-id="${o.id}">${icon('check')}</button></div>`;
 const kpi = (label, value, detail) => `<div class="card kpi grow"><p class="overline">${esc(label)}</p><p class="display-m num">${esc(value)}</p><p class="muted">${esc(detail)}</p></div>`;
 const topbar = (title, sub, actions = '') => `<header class="topbar"><div class="titles"><h1 class="h-l">${esc(title)}</h1><p class="muted">${esc(sub)}</p></div><div class="actions">${actions}</div></header>`;
-const ca = (v) => (S.showCA ? eur(v) : '••••• €');
+const ca = (v) => (S.showCA ? eur(v) : '··· €');
 const caToggle = () => `<button class="icon-btn" data-act="toggle-ca" aria-pressed="${S.showCA}" aria-label="${S.showCA ? 'Masquer' : 'Afficher'} le chiffre d'affaires" title="${S.showCA ? 'Masquer' : 'Afficher'} le chiffre d'affaires">${icon(S.showCA ? 'eye-off' : 'eye')}</button>`;
 const empty = (msg) => `<p class="empty">${esc(msg)}</p>`;
 
