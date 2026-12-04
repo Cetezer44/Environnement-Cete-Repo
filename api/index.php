@@ -54,6 +54,7 @@ if ($route === 'setup') {
     if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() > 0) fail(409, 'Cette base contient déjà un compte. Utilise une base vide.');
     $pdo->prepare('INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)')->execute([$email, $name, password_hash($pass, PASSWORD_DEFAULT)]);
     foreach (default_settings($email) as $k => $v) setting_set($k, $v, $pdo);
+    setting_set('schema_version', SCHEMA_VERSION, $pdo);
     $php = "<?php\n// Généré par l'installation le " . date('c') . ". Ne pas versionner.\nreturn " . var_export(['db' => $db], true) . ";\n";
     if (file_put_contents(CONFIG_FILE, $php, LOCK_EX) === false) fail(500, 'Impossible d\'écrire config.php sur le serveur.');
     @chmod(CONFIG_FILE, 0600);

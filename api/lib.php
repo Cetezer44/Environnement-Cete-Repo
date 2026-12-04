@@ -43,8 +43,24 @@ function db(): PDO
         $cfg = config();
         if (!$cfg) fail(503, 'Application non installée.');
         $pdo = connect($cfg['db']);
+        migrate($pdo);
     }
     return $pdo;
+}
+
+const SCHEMA_VERSION = 2;
+
+/** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
+function migrate(PDO $pdo): void
+{
+    $v = (int)($pdo->query("SELECT v FROM settings WHERE k = 'schema_version'")->fetchColumn() ?: 1);
+    if ($v >= SCHEMA_VERSION) return;
+    if ($v < 2) { // origine Tiime des brouillons et des tâches créées automatiquement
+        foreach (['invoices', 'tasks'] as $t) {
+            try { $pdo->exec("ALTER TABLE $t ADD COLUMN source VARCHAR(64) NOT NULL DEFAULT ''"); } catch (Throwable $e) { /* colonne déjà présente */ }
+        }
+    }
+    setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 
 function schema(string $driver): array
@@ -57,8 +73,8 @@ function schema(string $driver): array
         "CREATE TABLE IF NOT EXISTS settings (k VARCHAR(64) PRIMARY KEY, v $long NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS login_attempts (id $pk, ip VARCHAR(64) NOT NULL, ts INT NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT)$end",
-        "CREATE TABLE IF NOT EXISTS invoices (id $pk, client_id INT NOT NULL, number VARCHAR(32) NOT NULL DEFAULT '', label VARCHAR(255) NOT NULL DEFAULT '', date DATE NULL, amount_ht DECIMAL(12,2) NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'a_facturer', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
-        "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
+        "CREATE TABLE IF NOT EXISTS invoices (id $pk, client_id INT NOT NULL, number VARCHAR(32) NOT NULL DEFAULT '', label VARCHAR(255) NOT NULL DEFAULT '', date DATE NULL, amount_ht DECIMAL(12,2) NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'a_facturer', source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
+        "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS transactions (id $pk, date DATE NOT NULL, label VARCHAR(190) NOT NULL, category VARCHAR(190) NOT NULL DEFAULT '', amount DECIMAL(12,2) NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS subscriptions (id $pk, name VARCHAR(190) NOT NULL, usage_label VARCHAR(190) NOT NULL DEFAULT '', amount DECIMAL(12,2) NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1)$end",
         "CREATE TABLE IF NOT EXISTS optimisations (id $pk, position INT NOT NULL DEFAULT 0, title VARCHAR(255) NOT NULL, detail VARCHAR(255) NOT NULL DEFAULT '', gain VARCHAR(64) NOT NULL DEFAULT '', done TINYINT NOT NULL DEFAULT 0)$end",
@@ -225,6 +241,7 @@ function client_id_by_name(PDO $pdo, string $name, bool $create = true): int
 function apply_sync(array $d, PDO $pdo): array
 {
     $year = (int)($d['year'] ?? date('Y'));
+    $provided = isset($d['months']) || isset($d['m' . substr((string)$year, 2)]); // sinon : totaux recalculés depuis les factures en base
     $months = $d['months'] ?? [];
     foreach ([$year => 'm' . substr((string)$year, 2), $year - 1 => 'm' . substr((string)($year - 1), 2)] as $y => $legacy) {
         if (!isset($months[$y]) && isset($d[$legacy])) $months[$y] = $d[$legacy];
@@ -233,8 +250,9 @@ function apply_sync(array $d, PDO $pdo): array
         if (!is_array($list) || count($list) !== 12) fail(422, "Lecture Tiime invalide : 12 mois attendus pour $y.");
         $months[$y] = array_map(fn($v) => round((float)$v, 2), array_values($list));
     }
-    if (!isset($months[$year])) fail(422, "Lecture Tiime invalide : mois de l'année $year manquants.");
-    $snap = ['asOf' => (string)($d['asOf'] ?? date('c')), 'year' => $year, 'months' => $months];
+    if ($provided && !isset($months[$year])) fail(422, "Lecture Tiime invalide : mois de l'année $year manquants.");
+    $snap = $provided ? [] : (setting_get('snapshot') ?: []); // lecture partielle : on garde les valeurs non relues
+    $snap = ['asOf' => (string)($d['asOf'] ?? date('c')), 'year' => $year, 'months' => $provided ? $months : ($snap['months'] ?? [])] + $snap;
     foreach (['treso', 'dueTTC', 'unpaidHT', 'tvaEst', 'urssaf', 'draft', 'nInv', 'small', 'median'] as $k) {
         if (isset($d[$k]) && is_numeric($d[$k])) $snap[$k] = round((float)$d[$k], 2);
     }
@@ -266,18 +284,111 @@ function apply_sync(array $d, PDO $pdo): array
         $stats['invoices']++;
     }
     if (isset($d['transactions']) && is_array($d['transactions']) && $d['transactions']) {
-        $pdo->exec('DELETE FROM transactions');
-        foreach ($d['transactions'] as $tx) {
-            if (is_array($tx) && !empty($tx['date']) && isset($tx['label'])) {
-                save_row('transactions', $tx, $pdo);
-                $stats['transactions']++;
-            }
+        $rows = array_values(array_filter($d['transactions'], fn($t) => is_array($t) && !empty($t['date']) && isset($t['label'])));
+        if (($d['transactions_mode'] ?? 'replace') === 'merge') {
+            // Lecture partielle (dernières opérations) : on ne remplace que la période couverte.
+            $pdo->prepare('DELETE FROM transactions WHERE date >= ?')->execute([min(array_column($rows, 'date'))]);
+        } else {
+            $pdo->exec('DELETE FROM transactions');
+        }
+        foreach ($rows as $tx) {
+            save_row('transactions', $tx, $pdo);
+            $stats['transactions']++;
         }
     }
+    if (isset($d['drafts']) && is_array($d['drafts'])) $stats += sync_drafts($d['drafts'], $pdo);
+    if (!$provided) $snap = recompute($snap, $pdo);
     setting_set('snapshot', $snap, $pdo);
     setting_set('sync_request', ['requestedAt' => null], $pdo);
     $pdo->commit();
     return $stats;
+}
+
+/**
+ * Brouillons de facture lus dans Tiime. Un brouillon nouveau, issu d'un devis, crée une tâche « À faire » reliée au client.
+ * Un brouillon qui a disparu de Tiime (facture émise ou supprimée) est retiré ; la tâche, elle, reste.
+ */
+function sync_drafts(array $drafts, PDO $pdo): array
+{
+    $stats = ['drafts' => 0, 'tasks_created' => 0];
+    $keep = [];
+    foreach ($drafts as $dr) {
+        if (!is_array($dr) || empty($dr['client'])) continue;
+        $cid = client_id_by_name($pdo, (string)$dr['client']);
+        $label = mb_substr(trim((string)($dr['label'] ?? '')), 0, 250);
+        $amount = round((float)($dr['amount_ht'] ?? 0), 2);
+        $quote = preg_replace('/\D/', '', (string)($dr['quote'] ?? ''));
+        // Même client et même montant : c'est le même brouillon (déjà connu, ou saisi à la main avant cette lecture).
+        $st = $pdo->prepare("SELECT id FROM invoices WHERE status = 'brouillon' AND client_id = ? AND ABS(amount_ht - ?) < 0.005 ORDER BY id");
+        $st->execute([$cid, $amount]);
+        $known = array_values(array_diff(array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN)), $keep));
+        $id = $known[0] ?? 0;
+        if ($known) {
+            $pdo->prepare("UPDATE invoices SET source = 'tiime', label = ? WHERE id = ?")->execute([$label, $id]);
+            $keep[] = $id;
+            $stats['drafts']++;
+            continue;
+        }
+        $pdo->prepare("INSERT INTO invoices (client_id, number, label, date, amount_ht, status, source) VALUES (?, '', ?, NULL, ?, 'brouillon', 'tiime')")->execute([$cid, $label, $amount]);
+        $keep[] = (int)$pdo->lastInsertId();
+        $stats['drafts']++;
+        if ($quote === '') continue; // seul un brouillon issu d'un devis ouvre une tâche
+        $source = 'tiime-devis:' . $quote;
+        $st = $pdo->prepare('SELECT COUNT(*) FROM tasks WHERE source = ?');
+        $st->execute([$source]);
+        if ($st->fetchColumn()) continue;
+        $pos = (int)$pdo->query('SELECT COALESCE(MAX(position), 0) FROM tasks')->fetchColumn() + 1;
+        $pdo->prepare("INSERT INTO tasks (client_id, title, col, tag, due_date, amount, position, source) VALUES (?, ?, 'todo', 'Normale', NULL, ?, ?, ?)")
+            ->execute([$cid, mb_substr($label !== '' ? $label : 'Devis n° ' . $quote, 0, 250), $amount, $pos, $source]);
+        $stats['tasks_created']++;
+    }
+    $gone = $pdo->query("SELECT id FROM invoices WHERE status = 'brouillon' AND source = 'tiime'")->fetchAll(PDO::FETCH_COLUMN);
+    foreach (array_diff(array_map('intval', $gone), $keep) as $id) $pdo->prepare('DELETE FROM invoices WHERE id = ?')->execute([$id]);
+    return $stats;
+}
+
+/** Recalcule totaux mensuels, CA et encours par client et URSSAF de l'année à partir de la base (lecture partielle de Tiime). */
+function recompute(array $snap, PDO $pdo): array
+{
+    $year = (int)$snap['year'];
+    $months = [];
+    $ca = [];
+    $due = [];
+    $n = 0;
+    $small = 0;
+    foreach ($pdo->query("SELECT client_id, label, date, amount_ht, status FROM invoices WHERE status <> 'brouillon' AND status <> 'a_facturer' AND date IS NOT NULL") as $i) {
+        $y = (int)substr((string)$i['date'], 0, 4);
+        $m = (int)substr((string)$i['date'], 5, 2) - 1;
+        $amount = (float)$i['amount_ht'];
+        $months[$y] ??= array_fill(0, 12, 0.0);
+        $months[$y][$m] += $amount;
+        if ($y === $year) {
+            $ca[$i['client_id']] = ($ca[$i['client_id']] ?? 0) + $amount;
+            if ($i['status'] !== 'annulee' && !preg_match('/^(Avoir|Acompte) · /u', (string)$i['label'])) {
+                $n++;
+                if ($amount < 300) $small++;
+            }
+        }
+        if ($i['status'] === 'envoyee') $due[$i['client_id']] = ($due[$i['client_id']] ?? 0) + $amount;
+    }
+    krsort($months);
+    $snap['months'] = array_map(fn($l) => array_map(fn($v) => round($v, 2), $l), $months);
+    $snap['months'][$year] ??= array_fill(0, 12, 0.0);
+    $pdo->exec('UPDATE clients SET ca = 0, encours = 0');
+    $st = $pdo->prepare('UPDATE clients SET ca = ?, encours = ? WHERE id = ?');
+    foreach (array_unique([...array_keys($ca), ...array_keys($due)]) as $cid) $st->execute([round($ca[$cid] ?? 0, 2), round($due[$cid] ?? 0, 2), $cid]);
+    $snap['unpaidHT'] = round(array_sum($due), 2);
+    $snap['nInv'] = $n;
+    $snap['small'] = $small;
+    $urssaf = 0.0;
+    $count = 0;
+    $st = $pdo->prepare('SELECT label, category, amount FROM transactions WHERE amount < 0 AND date >= ? AND date <= ?');
+    $st->execute(["$year-01-01", "$year-12-31"]);
+    foreach ($st as $t) {
+        if (stripos($t['label'] . ' ' . $t['category'], 'urssaf') !== false) { $urssaf -= (float)$t['amount']; $count++; }
+    }
+    if ($count) { $snap['urssaf'] = round($urssaf, 2); $snap['urssafDetail'] = "$count prélèvements en $year"; }
+    return $snap;
 }
 
 /** Import d'un jeu de données complet (remplace le contenu existant). Les références client se font par nom. */

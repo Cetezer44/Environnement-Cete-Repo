@@ -563,6 +563,8 @@ document.addEventListener('drop', guard(async (e) => {
 
 // Point d'entrée de la lecture Tiime (appelé par la tâche planifiée depuis la session connectée).
 window.ceteSync = async (payload) => { const r = await api('sync', payload); await reload(); return r; };
+// La lecture arrive de l'onglet Tiime par window.name (rien ne transite par l'adresse de la page).
+window.ceteSyncFromName = async () => { if (!window.name.startsWith('CETE:')) return { error: 'aucune lecture en attente' }; const p = JSON.parse(window.name.slice(5)); window.name = ''; return window.ceteSync(p); };
 window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null;
 
 window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; render(); window.scrollTo(0, 0); } });
