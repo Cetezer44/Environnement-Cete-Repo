@@ -48,7 +48,7 @@ const S = { showCA: false, user: null, csrf: null, data: null, clientId: null, t
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
   let res;
-  try { res = await fetch(`api/?r=${route}`, { credentials: 'same-origin', ...opt }); } catch { throw new Error('Connexion au serveur impossible.'); }
+  try { res = await fetch(`api/index.php?r=${route}`, { credentials: 'same-origin', ...opt }); } catch { throw new Error('Connexion au serveur impossible.'); }
   const json = await res.json().catch(() => ({}));
   if (res.status === 401 && S.user) { S.user = null; boot(); }
   if (!res.ok) throw new Error(json.error || 'Erreur inattendue.');

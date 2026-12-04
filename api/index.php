@@ -1,5 +1,5 @@
 <?php
-// Environnement Cete — point d'entrée unique de l'API (JSON). Route : /api/?r=<action>
+// Environnement Cete — point d'entrée unique de l'API (JSON). Route : /api/index.php?r=<action>
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
 

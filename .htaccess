@@ -1,6 +1,6 @@
 # Environnement Cete — règles serveur (Apache / OVH)
 Options -Indexes
-DirectoryIndex index.html
+DirectoryIndex index.html index.php
 
 # HTTPS obligatoire (hors développement local)
 RewriteEngine On
