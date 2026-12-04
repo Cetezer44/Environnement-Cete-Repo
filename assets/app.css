@@ -270,3 +270,6 @@ select.input option { background: #161617; color: var(--text-primary); }
 .hero-tools { display: inline-flex; align-items: center; gap: 8px; }
 
 .kadd.more { margin-top: 12px; justify-content: center; }
+
+/* Application installée (fenêtre autonome) : la barre latérale laisse la place aux boutons de fenêtre de macOS. */
+@media (display-mode: standalone) { .sidebar { padding-top: 28px; } }

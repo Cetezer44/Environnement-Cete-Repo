@@ -23,3 +23,5 @@ RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|api/lib\.php)$ - [F,L]
   Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
   Header always set Content-Security-Policy "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 </IfModule>
+
+AddType application/manifest+json .webmanifest
