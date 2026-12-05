@@ -37,6 +37,12 @@ const ICONS = {
   logout: 'M8 3H4V17H8M12 14L16 10L12 6M16 10H8',
   copy: 'M7 7V4H16V13H13M4 7H13V16H4V7Z',
   eye: 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0Z',
+  folder: 'M2.5 5.5V15.5H17.5V7H9.5L8 5H2.5V5.5Z',
+  frame: 'M7 3V17M13 3V17M3 7H17M3 13H17',
+  pen: 'M12.5 3.5L16.5 7.5L7 17H3V13L12.5 3.5ZM10.5 5.5L14.5 9.5',
+  globe: 'M2.5 10a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0ZM2.5 10H17.5M10 2.5C12 4.6 13 7.1 13 10S12 15.4 10 17.5C8 15.4 7 12.9 7 10S8 4.6 10 2.5Z',
+  mail: 'M2.5 4.5H17.5V15.5H2.5V4.5ZM2.5 5L10 11L17.5 5',
+  search: 'M3 8.5a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0ZM12.5 12.5L17 17',
   'eye-off': 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0ZM3.5 3.5L16.5 16.5',
 };
 const icon = (name) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
@@ -44,7 +50,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cét�
 
 // ---------- État et API ----------
 // showCA : le chiffre d'affaires est masqué à chaque ouverture, et affiché seulement sur demande.
-const S = { showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+const S = { clientQuery: '', showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
 
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
@@ -268,11 +274,44 @@ async function revealPass(id) {
   return S.revealed[id];
 }
 
+// Recherche dans la base clients : insensible aux accents et à la casse, filtre sans recharger la page.
+const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const matchesQuery = (c) => !S.clientQuery || fold([c.name, c.contact, c.email].join(' ')).includes(fold(S.clientQuery).trim());
+function filterClients(q) {
+  S.clientQuery = q;
+  const n = fold(q).trim();
+  let shown = 0;
+  for (const r of document.querySelectorAll('.client-row')) { const ok = !n || r.dataset.search.includes(n); r.hidden = !ok; shown += ok; }
+  const e = $('.search-empty'); if (e) e.hidden = shown > 0;
+}
+
+// Raccourcis de la fiche : dossier Dropbox, fichier Figma, site, nouveau mail Gmail. Un raccourci vide ouvre la saisie du lien.
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+function gmailUrl(to) {
+  const p = new URLSearchParams({ view: 'cm', fs: '1', to });
+  if (/@gmail\.com$/i.test(S.user?.email || '')) p.set('authuser', S.user.email);
+  return `https://mail.google.com/mail/?${p}`;
+}
+function shortcutsBlock(c) {
+  const items = [['folder', 'Dropbox', safeUrl(c.dropbox_url)], ['frame', 'Figma', safeUrl(c.figma_url)], ['globe', 'Site', safeUrl(c.website)], ['mail', 'E-mail', c.email ? gmailUrl(c.email) : '']];
+  return `<div class="shortcuts">${items.map(([ic, lab, url]) => url
+    ? `<a class="shortcut" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${lab === 'E-mail' ? 'Nouveau mail à ' + esc(c.email) : 'Ouvrir ' + esc(url)}">${icon(ic)}<span>${lab}</span></a>`
+    : `<button class="shortcut empty-link" data-act="edit-links" data-id="${c.id}" title="Ajouter le lien ${lab}">${icon(ic)}<span>${lab}</span></button>`).join('')}
+    <button class="icon-btn" data-act="edit-links" data-id="${c.id}" aria-label="Modifier les raccourcis de ${esc(c.name)}" title="Modifier les liens">${icon('pen')}</button></div>`;
+}
+function linksModal(c) {
+  modal({ title: `Raccourcis · ${c.name}`, values: { dropbox_url: c.dropbox_url || '', figma_url: c.figma_url || '', website: c.website || '', email: c.email || '' },
+    fields: [{ name: 'dropbox_url', label: 'Dossier Dropbox', wide: true, placeholder: 'https://www.dropbox.com/home/…' }, { name: 'figma_url', label: 'Figma', wide: true, placeholder: 'https://www.figma.com/files/project/… ou /design/…' },
+      { name: 'website', label: 'Site internet', wide: true, placeholder: 'client.fr' }, { name: 'email', label: 'E-mail du client', type: 'email', wide: true }],
+    note: 'L\'e-mail ouvre un nouveau message dans Gmail, adressé au client.',
+    onSubmit: (v) => save('clients', { ...v, id: c.id }) });
+}
+
 function viewClients() {
   const list = D().clients;
   if (!clientById(S.clientId)) S.clientId = list[0]?.id || null;
   const k = metrics(), total = k?.total || sum(list.map((c) => c.ca)) || 1, year = k?.y || new Date().getFullYear();
-  const row = (c) => { const [lab, tone] = CLIENT_STATUS[c.status] || CLIENT_STATUS.actif; return `<button class="list-row client-row" role="row" aria-selected="${c.id === S.clientId}" data-act="select-client" data-id="${c.id}">${avatar(c)}
+  const row = (c) => { const [lab, tone] = CLIENT_STATUS[c.status] || CLIENT_STATUS.actif; return `<button class="list-row client-row" role="row" aria-selected="${c.id === S.clientId}" data-act="select-client" data-id="${c.id}" data-search="${esc(fold([c.name, c.contact, c.email].join(' ')))}" ${matchesQuery(c) ? '' : 'hidden'}>${avatar(c)}
     <span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${c.ca > 0 ? `${Math.round(c.ca / total * 100)} % du CA ${year}` : 'Pas de CA facturé en ' + year}</span></span>
     <span class="c-ca label-m num">${ca(c.ca)}</span><span class="c-enc num">${eur(c.encours)}</span><span class="c-st">${badge(lab, tone)}</span></button>`; };
   const c = clientById(S.clientId);
@@ -283,17 +322,19 @@ function viewClients() {
     detail = `<aside class="card solid detail"><div class="head"><button data-act="logo" data-id="${c.id}" title="Changer le logo" aria-label="Changer le logo de ${esc(c.name)}">${avatar(c, 'lg')}</button>
         <div class="stack"><h2 class="h-m">${esc(c.name)}</h2><p>${badge(lab === 'Actif' ? 'Client actif' : lab, tone)}</p></div><button class="aside label-s muted" data-act="edit-client" data-id="${c.id}">Modifier</button></div>
       <div class="minis"><div class="mini"><span class="overline">CA ${year}</span><b class="num">${ca(c.ca)}</b></div><div class="mini"><span class="overline">Encours</span><b class="num">${eur(c.encours)}</b></div></div>
+      ${shortcutsBlock(c)}
+      ${vaultBlock(c)}
       <label class="field"><span>Contact facturation</span><input class="input" data-change="client-contact" data-id="${c.id}" value="${esc(c.contact)}" placeholder="À renseigner"></label>
       <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
-      ${inv.slice(0, S.limits['c' + c.id] || 6).map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}${inv.length > (S.limits['c' + c.id] || 6) ? `<button class="kadd more" data-act="more-client" data-id="${c.id}">Afficher les ${inv.length} factures</button>` : ''}</div>
-      ${vaultBlock(c)}
+      <div class="inv-scroll" tabindex="0" aria-label="Factures de ${esc(c.name)}">${inv.map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div></div>
       <button class="btn block" data-act="new-invoice" data-id="${c.id}">Nouvelle facture pour ${esc(c.name)}</button></aside>`;
   }
   const billed = list.filter((x) => x.ca > 0).length;
   return topbar('Clients', `${billed} client${billed > 1 ? 's' : ''} facturé${billed > 1 ? 's' : ''} en ${year} · reliés à leurs factures Tiime`, `<button class="btn secondary" data-act="import">Importer</button><button class="btn" data-act="new-client">Nouveau client</button>`)
     + `<div class="row"><section class="card grow" role="table" aria-label="Base clients"><div class="card-head"><h2 class="h-s">Base clients</h2><span class="hero-tools"><span class="aside">Trié par CA ${year}</span>${caToggle()}</span></div>
+      <label class="search">${icon('search')}<input class="input" type="search" data-search-input value="${esc(S.clientQuery)}" placeholder="Rechercher un client, un contact, un e-mail…" aria-label="Rechercher un client" autocomplete="off"></label>
       <div class="table-head"><span class="overline stack">Client</span><span class="overline c-ca">CA ${year}</span><span class="overline c-enc">Encours</span><span class="overline c-st">Statut</span></div>
-      ${list.map(row).join('') || empty('Aucun client. Ajoute le premier avec « Nouveau client ».')}</section>${detail}</div>`;
+      ${list.map(row).join('') || empty('Aucun client. Ajoute le premier avec « Nouveau client ».')}<p class="empty search-empty" ${list.some(matchesQuery) ? 'hidden' : ''}>Aucun client ne correspond à cette recherche.</p></section>${detail}</div>`;
 }
 
 function viewProjets() {
@@ -510,7 +551,7 @@ const ACTIONS = {
   'edit-cred': (id) => credModal(byId('credentials', id), null),
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
-  'more-client': (id) => { S.limits['c' + id] = 1000; render(); },
+  'edit-links': (id) => linksModal(clientById(Number(id))),
   more: (id, el) => { S.limits[id] += Number(el.dataset.step); render(); },
   'new-tx': () => simpleModal('transactions', 'Nouvelle transaction', TX_FIELDS, null, { date: isoToday() }),
   'edit-tx': (id) => simpleModal('transactions', 'Transaction', TX_FIELDS, byId('transactions', id)),
@@ -534,6 +575,7 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
 });
+document.addEventListener('input', (e) => { if (e.target.matches('[data-search-input]')) filterClients(e.target.value); });
 document.addEventListener('change', guard(async (e) => {
   const el = e.target.closest('[data-change]');
   if (!el) return;

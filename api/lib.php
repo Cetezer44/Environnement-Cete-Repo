@@ -6,7 +6,7 @@ const CONFIG_FILE = __DIR__ . '/../config.php';
 
 // Champs modifiables par entité (liste blanche). Tout le reste est ignoré.
 const ENTITIES = [
-    'clients' => ['name', 'initials', 'tone', 'contact', 'email', 'status', 'logo', 'ca', 'encours', 'notes'],
+    'clients' => ['name', 'initials', 'tone', 'contact', 'email', 'status', 'logo', 'ca', 'encours', 'notes', 'dropbox_url', 'figma_url', 'website'],
     'invoices' => ['client_id', 'number', 'label', 'date', 'amount_ht', 'status'],
     'tasks' => ['client_id', 'title', 'col', 'tag', 'due_date', 'amount', 'position', 'notes'],
     'transactions' => ['date', 'label', 'category', 'amount'],
@@ -83,7 +83,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -101,6 +101,11 @@ function migrate(PDO $pdo): void
     if ($v < 4) { // coffre d'accès par client (mots de passe chiffrés)
         foreach (schema(($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? 'sqlite' : 'mysql') as $sql) if (str_contains($sql, 'credentials')) $pdo->exec($sql);
     }
+    if ($v < 5) { // raccourcis de la fiche client : dossier Dropbox, fichier Figma, site internet
+        foreach (['dropbox_url', 'figma_url', 'website'] as $c) {
+            try { $pdo->exec("ALTER TABLE clients ADD COLUMN $c VARCHAR(500) NOT NULL DEFAULT ''"); } catch (Throwable $e) { /* colonne déjà présente */ }
+        }
+    }
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 
@@ -113,7 +118,7 @@ function schema(string $driver): array
         "CREATE TABLE IF NOT EXISTS users (id $pk, email VARCHAR(190) NOT NULL UNIQUE, name VARCHAR(190) NOT NULL, password_hash VARCHAR(255) NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS settings (k VARCHAR(64) PRIMARY KEY, v $long NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS login_attempts (id $pk, ip VARCHAR(64) NOT NULL, ts INT NOT NULL)$end",
-        "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT)$end",
+        "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT, dropbox_url VARCHAR(500) NOT NULL DEFAULT '', figma_url VARCHAR(500) NOT NULL DEFAULT '', website VARCHAR(500) NOT NULL DEFAULT '')$end",
         "CREATE TABLE IF NOT EXISTS invoices (id $pk, client_id INT NOT NULL, number VARCHAR(32) NOT NULL DEFAULT '', label VARCHAR(255) NOT NULL DEFAULT '', date DATE NULL, amount_ht DECIMAL(12,2) NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'a_facturer', source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, source VARCHAR(64) NOT NULL DEFAULT '', notes TEXT, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS credentials (id $pk, client_id INT NOT NULL, site VARCHAR(190) NOT NULL DEFAULT '', login VARCHAR(190) NOT NULL DEFAULT '', secret TEXT, position INT NOT NULL DEFAULT 0, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
@@ -220,6 +225,10 @@ function clean_row(string $entity, array $row): array
             $v = (string)$v;
             if ($v !== '' && !preg_match('#^data:image/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$#', $v)) fail(422, 'Logo invalide.');
             if (strlen($v) > 400_000) fail(422, 'Logo trop lourd (300 Ko maximum).');
+        } elseif (in_array($f, ['dropbox_url', 'figma_url', 'website'], true)) {
+            $v = trim((string)$v);
+            if ($v !== '' && !preg_match('#^https?://#i', $v)) $v = 'https://' . $v; // « monsite.fr » suffit
+            if ($v !== '' && (strlen($v) > 500 || !filter_var($v, FILTER_VALIDATE_URL))) fail(422, 'Lien invalide.');
         } else {
             $v = mb_substr(trim((string)$v), 0, $f === 'notes' ? 4000 : 250);
         }
