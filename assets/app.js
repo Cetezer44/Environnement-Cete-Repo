@@ -24,6 +24,9 @@ const daysSince = (iso) => { const d = parseDate(iso); return d ? Math.round((to
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const ICONS = {
+  lock: 'M5 9H15V17H5V9ZM7 9V6.5a3 3 0 0 1 6 0V9M10 12.5V14.5',
+  download: 'M10 3V13M6 9L10 13L14 9M4 16H16',
+  file: 'M5 2.5H12L15.5 6V17.5H5V2.5ZM12 2.5V6H15.5',
   calendar: 'M3 5H17V17H3V5ZM3 8.5H17M7 3V6.5M13 3V6.5',
   refresh: 'M16 10A6 6 0 1 1 14.2 5.8M16 3.5V7H12.5',
   grid: 'M3 3H9V9H3V3ZM11 3H17V9H11V3ZM3 11H9V17H3V11ZM11 11H17V17H11V11Z',
@@ -53,7 +56,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cét�
 
 // ---------- État et API ----------
 // showCA : le chiffre d'affaires est masqué à chaque ouverture, et affiché seulement sur demande.
-const S = { clientQuery: '', showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+const S = { docRevealed: {}, showDocs: false, clientQuery: '', showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
 
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
@@ -158,7 +161,7 @@ function viewSetup() {
 }
 
 // ---------- Écrans de l'application ----------
-const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['calendrier', 'Calendrier', 'calendar'], ['configuration', 'Configuration', 'settings']];
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();
@@ -485,8 +488,60 @@ function viewConfig() {
     </div></div>`;
 }
 
+// ---------- Espace personnel ----------
+// Documents chiffrés sur le serveur (copie du dossier Dropbox « Espace_Personnel »). Aperçus floutés par défaut,
+// numéros masqués : chacun est demandé au serveur seulement au clic (œil ou copie), puis remasqué en quittant la page.
+const docUrl = (id, dl = false) => `api/index.php?r=doc_file&id=${id}${dl ? '&dl=1' : ''}`;
+const fileSize = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(b / 1e3))} Ko`);
+function viewPerso() {
+  const docs = D().documents || [], nums = D().doc_numbers || [];
+  const cats = [...new Set(docs.map((d) => d.category || 'Divers'))];
+  const numRow = (n) => {
+    const shown = Object.prototype.hasOwnProperty.call(S.docRevealed, n.id);
+    return `<div class="list-row cred doc-num"><button class="stack" data-act="edit-docnum" data-id="${n.id}" title="Modifier"><span class="caption">${esc(n.label)}</span>
+        <span class="cred-pass"><span class="secret ${shown ? '' : 'masked'}">${shown ? esc(S.docRevealed[n.id]) : '•••• •••• ••••'}</span></span></button>
+      <span class="cred-tools"><button class="icon-btn" data-act="docnum-reveal" data-id="${n.id}" aria-pressed="${shown}" aria-label="${shown ? 'Masquer' : 'Afficher'} : ${esc(n.label)}" title="${shown ? 'Masquer' : 'Afficher'}">${icon(shown ? 'eye-off' : 'eye')}</button>
+        <button class="icon-btn" data-act="docnum-copy" data-id="${n.id}" aria-label="Copier : ${esc(n.label)}" title="Copier">${icon('copy')}</button></span></div>`;
+  };
+  const card = (d) => {
+    const img = d.mime.startsWith('image/') && d.mime !== 'image/heic';
+    return `<article class="card doc">
+      <button class="doc-thumb ${S.showDocs ? '' : 'blur'}" data-act="doc-view" data-id="${d.id}" aria-label="Voir ${esc(d.name)}">${img ? `<img src="${docUrl(d.id)}" alt="" loading="lazy">` : `<span class="doc-icon">${icon('file')}<b>${esc(d.mime === 'application/pdf' ? 'PDF' : d.mime)}</b></span>`}</button>
+      <div class="doc-head"><span class="stack"><span class="label-m">${esc(d.name)}</span><span class="caption">${esc(d.filename)} · ${fileSize(d.size)}</span></span>
+        <span class="cred-tools"><button class="icon-btn" data-act="doc-view" data-id="${d.id}" aria-label="Voir ${esc(d.name)}" title="Voir">${icon('eye')}</button>
+          <a class="icon-btn" href="${docUrl(d.id, true)}" download aria-label="Télécharger ${esc(d.name)}" title="Télécharger">${icon('download')}</a></span></div>
+      ${nums.filter((n) => n.document_id === d.id).map(numRow).join('')}
+      <button class="kadd more" data-act="new-docnum" data-id="${d.id}">${icon('plus')}Ajouter un numéro</button></article>`;
+  };
+  return topbar('Espace personnel', 'Documents chiffrés sur le serveur · copie du dossier Dropbox Espace_Personnel',
+    `<button class="btn secondary" data-act="docs-toggle" aria-pressed="${S.showDocs}">${icon(S.showDocs ? 'eye-off' : 'eye')}${S.showDocs ? 'Flouter les aperçus' : 'Afficher les aperçus'}</button>`)
+    + (docs.length ? cats.map((c) => `<section class="doc-cat"><h2 class="h-s">${esc(c)}</h2><div class="doc-grid">${docs.filter((d) => (d.category || 'Divers') === c).map(card).join('')}</div></section>`).join('')
+      : `<section class="card">${empty('Aucun document pour le moment.')}</section>`);
+}
+function docViewer(d) {
+  if (!d.mime.startsWith('image/') || d.mime === 'image/heic') { window.open(docUrl(d.id), '_blank', 'noopener'); return; }
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-back"><div class="card modal doc-viewer" role="dialog" aria-modal="true" aria-label="${esc(d.name)}">
+    <div class="card-head"><h2 class="h-m">${esc(d.name)}</h2><span class="cred-tools"><a class="btn secondary small" href="${docUrl(d.id, true)}" download>${icon('download')}Télécharger</a><button class="btn ghost small" data-close>Fermer</button></span></div>
+    <img src="${docUrl(d.id)}" alt="${esc(d.name)}"></div></div>`;
+  const close = () => { root.innerHTML = ''; };
+  $('[data-close]', root).onclick = close;
+  $('.modal-back', root).addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(); });
+  document.addEventListener('keydown', function esc_(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc_); } });
+  $('[data-close]', root).focus();
+}
+function docNumModal(n, docId) {
+  modal({ title: n ? n.label : 'Nouveau numéro', values: n ? { label: n.label } : {}, submit: n ? 'Enregistrer' : 'Ajouter',
+    fields: [{ name: 'label', label: 'Libellé', wide: true, required: true, placeholder: 'N° de carte, N° de sécurité sociale, IBAN…' },
+      { name: 'value', label: n ? 'Numéro (laisser vide pour garder l\'actuel)' : 'Numéro', type: 'password', wide: true }],
+    note: 'Le numéro est chiffré sur le serveur et ne s\'affiche qu\'à la demande.',
+    onSubmit: async (v) => { await api('doc_number', { ...v, id: n?.id, document_id: n?.document_id ?? docId }); delete S.docRevealed[n?.id]; await reload(); },
+    onDelete: n && (async () => { await api('doc_number_delete', { id: n.id }); await reload(); }) });
+}
+async function docReveal(id) { const r = await api('doc_reveal', { id }); return r.value; }
+
 // ---------- Rendu ----------
-const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), configuration: viewConfig };
+const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), perso: viewPerso, configuration: viewConfig };
 function render() {
   const app = $('#app');
   const focusKey = document.activeElement?.dataset?.change;
@@ -651,6 +706,12 @@ const ACTIONS = {
   'edit-cred': (id) => credModal(byId('credentials', id), null),
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
+  'docs-toggle': () => { S.showDocs = !S.showDocs; render(); },
+  'doc-view': (id) => docViewer((D().documents || []).find((d) => d.id === Number(id))),
+  'new-docnum': (id) => docNumModal(null, Number(id)),
+  'edit-docnum': (id) => docNumModal((D().doc_numbers || []).find((n) => n.id === Number(id))),
+  'docnum-reveal': async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.docRevealed, id)) delete S.docRevealed[id]; else S.docRevealed[id] = await docReveal(id); render(); },
+  'docnum-copy': async (id) => { await navigator.clipboard.writeText(await docReveal(Number(id))); toast('Numéro copié.'); },
   'g-client': () => googleClientModal(),
   'g-connect': async () => { const r = await api('google_auth', {}); location.href = r.url; },
   'g-toggle': async (id, el) => { const r = await api('google_toggle', { id, on: el.getAttribute('aria-checked') !== 'true' }); S.data.google = r.google; CAL.reset(); render(); },
@@ -756,7 +817,7 @@ window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null
 const CAL = window.CeteCalendar;
 CAL.init({ S, api, esc, icon, empty, topbar, render, route, modal, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
 
-window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; render(); window.scrollTo(0, 0); } });
+window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; S.docRevealed = {}; S.showDocs = false; render(); window.scrollTo(0, 0); } });
 
 async function boot() {
   const app = $('#app');

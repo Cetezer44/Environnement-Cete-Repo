@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
 require __DIR__ . '/google.php';
+require __DIR__ . '/documents.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('[cete] ' . $e->getMessage());
@@ -28,7 +29,7 @@ if ($route === 'status') {
     out(['installed' => $installed, 'user' => $user, 'csrf' => $csrf]);
 }
 
-if ($method !== 'POST' && $route !== 'data') fail(405, 'Méthode non autorisée.');
+if ($method !== 'POST' && !in_array($route, ['data', 'doc_file'], true)) fail(405, 'Méthode non autorisée.');
 // Les écritures n'acceptent que du JSON envoyé par l'application elle-même.
 if ($method === 'POST' && !str_starts_with((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json')) fail(415, 'Format non accepté.');
 
@@ -94,6 +95,11 @@ if ($route === 'logout') {
     out(['ok' => true]);
 }
 
+if ($route === 'doc_file') { // document de l'espace personnel, déchiffré pour l'utilisateur connecté
+    require_auth(false);
+    doc_send(db(), (int)($_GET['id'] ?? 0), !empty($_GET['dl']));
+}
+
 if ($route === 'data') {
     require_auth(false);
     $pdo = db();
@@ -118,6 +124,7 @@ if ($route === 'data') {
     $data['settings'] = [];
     foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
     $data['google'] = g_public(); // sans secret ni jeton
+    $data += docs_public($pdo); // espace personnel : jamais les numéros
     out($data);
 }
 
@@ -178,6 +185,23 @@ switch ($route) {
 
     case 'google_disconnect':
         out(['google' => g_disconnect()]);
+
+    case 'doc_import':
+        out(doc_import(db(), $in));
+
+    case 'doc_number':
+        out(doc_number_save(db(), $in));
+
+    case 'doc_number_delete':
+        db()->prepare('DELETE FROM doc_numbers WHERE id = ?')->execute([(int)($in['id'] ?? 0)]);
+        out(['ok' => true]);
+
+    case 'doc_reveal':
+        out(['value' => doc_reveal(db(), (int)($in['id'] ?? 0))]);
+
+    case 'doc_delete':
+        doc_delete(db(), (int)($in['id'] ?? 0));
+        out(['ok' => true]);
 
     case 'event_save':
         out(g_event_save($in));
