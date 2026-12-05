@@ -338,6 +338,7 @@ function modal({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, o
   const root = $('#modal-root');
   const control = (f) => {
     const v = values[f.name] ?? f.value ?? '';
+    if (f.type === 'textarea') return `<textarea class="input" name="${f.name}" rows="${f.rows || 5}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
     if (f.type === 'select') return `<select class="input" name="${f.name}" ${f.required ? 'required' : ''}>${f.placeholder ? `<option value="">${f.placeholder}</option>` : ''}${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
     return `<input class="input" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''} placeholder="${esc(f.placeholder || '')}">`;
   };
@@ -388,10 +389,11 @@ function clientModal(c) {
     onDelete: c && (async () => { await api('delete', { entity: 'clients', id: c.id }); S.clientId = null; await reload(); }) });
 }
 function taskModal(t) {
-  modal({ title: 'Tâche', values: { ...t, amount: t.amount ?? '' },
+  modal({ title: 'Tâche', values: { ...t, amount: t.amount ?? '', notes: t.notes ?? '' },
     fields: [{ name: 'title', label: 'Titre', required: true, wide: true }, { name: 'client_id', label: 'Client (obligatoire)', type: 'select', options: clientOptions(), required: true },
       { name: 'col', label: 'Colonne', type: 'select', options: COLS }, { name: 'tag', label: 'Étiquette', type: 'select', options: [['', 'Aucune'], ...Object.keys(TAGS).map((x) => [x, x])] },
-      { name: 'due_date', label: 'Échéance ou date', type: 'date' }, { name: 'amount', label: 'Montant HT (€), vide = à chiffrer', type: 'number', step: '0.01' }],
+      { name: 'due_date', label: 'Échéance ou date', type: 'date' }, { name: 'amount', label: 'Montant HT (€), vide = à chiffrer', type: 'number', step: '0.01' },
+      { name: 'notes', label: 'Notes', type: 'textarea', wide: true, placeholder: 'Brief, liens, points à valider…' }],
     onSubmit: (v) => save('tasks', { ...v, id: t.id }), onDelete: async () => { await api('delete', { entity: 'tasks', id: t.id }); await reload(); } });
 }
 function simpleModal(entity, title, fields, row, defaults = {}) {

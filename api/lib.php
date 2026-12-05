@@ -8,7 +8,7 @@ const CONFIG_FILE = __DIR__ . '/../config.php';
 const ENTITIES = [
     'clients' => ['name', 'initials', 'tone', 'contact', 'email', 'status', 'logo', 'ca', 'encours', 'notes'],
     'invoices' => ['client_id', 'number', 'label', 'date', 'amount_ht', 'status'],
-    'tasks' => ['client_id', 'title', 'col', 'tag', 'due_date', 'amount', 'position'],
+    'tasks' => ['client_id', 'title', 'col', 'tag', 'due_date', 'amount', 'position', 'notes'],
     'transactions' => ['date', 'label', 'category', 'amount'],
     'subscriptions' => ['name', 'usage_label', 'amount', 'active'],
     'optimisations' => ['position', 'title', 'detail', 'gain', 'done'],
@@ -48,7 +48,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -59,6 +59,9 @@ function migrate(PDO $pdo): void
         foreach (['invoices', 'tasks'] as $t) {
             try { $pdo->exec("ALTER TABLE $t ADD COLUMN source VARCHAR(64) NOT NULL DEFAULT ''"); } catch (Throwable $e) { /* colonne déjà présente */ }
         }
+    }
+    if ($v < 3) { // notes libres sur les tâches
+        try { $pdo->exec('ALTER TABLE tasks ADD COLUMN notes TEXT') ; } catch (Throwable $e) { /* colonne déjà présente */ }
     }
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
@@ -74,7 +77,7 @@ function schema(string $driver): array
         "CREATE TABLE IF NOT EXISTS login_attempts (id $pk, ip VARCHAR(64) NOT NULL, ts INT NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT)$end",
         "CREATE TABLE IF NOT EXISTS invoices (id $pk, client_id INT NOT NULL, number VARCHAR(32) NOT NULL DEFAULT '', label VARCHAR(255) NOT NULL DEFAULT '', date DATE NULL, amount_ht DECIMAL(12,2) NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'a_facturer', source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
-        "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
+        "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, source VARCHAR(64) NOT NULL DEFAULT '', notes TEXT, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS transactions (id $pk, date DATE NOT NULL, label VARCHAR(190) NOT NULL, category VARCHAR(190) NOT NULL DEFAULT '', amount DECIMAL(12,2) NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS subscriptions (id $pk, name VARCHAR(190) NOT NULL, usage_label VARCHAR(190) NOT NULL DEFAULT '', amount DECIMAL(12,2) NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1)$end",
         "CREATE TABLE IF NOT EXISTS optimisations (id $pk, position INT NOT NULL DEFAULT 0, title VARCHAR(255) NOT NULL, detail VARCHAR(255) NOT NULL DEFAULT '', gain VARCHAR(64) NOT NULL DEFAULT '', done TINYINT NOT NULL DEFAULT 0)$end",

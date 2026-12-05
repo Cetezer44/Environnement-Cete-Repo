@@ -273,3 +273,5 @@ select.input option { background: #161617; color: var(--text-primary); }
 
 /* Application installée (fenêtre autonome) : la barre latérale laisse la place aux boutons de fenêtre de macOS. */
 @media (display-mode: standalone) { .sidebar { padding-top: 28px; } }
+
+textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-size: 13px; }
