@@ -26,6 +26,8 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const ICONS = {
   lock: 'M5 9H15V17H5V9ZM7 9V6.5a3 3 0 0 1 6 0V9M10 12.5V14.5',
   download: 'M10 3V13M6 9L10 13L14 9M4 16H16',
+  up: 'M10 16V4M5 9L10 4L15 9',
+  down: 'M10 4V16M5 11L10 16L15 11',
   file: 'M5 2.5H12L15.5 6V17.5H5V2.5ZM12 2.5V6H15.5',
   calendar: 'M3 5H17V17H3V5ZM3 8.5H17M7 3V6.5M13 3V6.5',
   refresh: 'M16 10A6 6 0 1 1 14.2 5.8M16 3.5V7H12.5',
@@ -56,7 +58,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cét�
 
 // ---------- État et API ----------
 // showCA : le chiffre d'affaires est masqué à chaque ouverture, et affiché seulement sur demande.
-const S = { docRevealed: {}, showDocs: false, clientQuery: '', showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+const S = { docRevealed: {}, showDocs: true, clientQuery: '', showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
 
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
@@ -167,9 +169,11 @@ function shell(content) {
   const r = route();
   const u = S.user;
   const ini = u.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const item = ([id, label, ic]) => `<a class="nav-item" href="#/${id}" ${r === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`;
   return `<div class="shell"><aside class="sidebar"><a class="logo-wrap" href="#/dashboard" aria-label="Accueil">${LOGO}</a>
-    <nav aria-label="Navigation principale">${NAV.map(([id, label, ic]) => `<a class="nav-item" href="#/${id}" ${r === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('')}</nav>
+    <nav aria-label="Navigation principale">${NAV.filter((n) => n[0] !== 'perso').map(item).join('')}</nav>
     <div class="spacer"></div>
+    <nav class="nav-bottom" aria-label="Espace personnel">${NAV.filter((n) => n[0] === 'perso').map(item).join('')}</nav>
     <div class="user"><span class="avatar taupe">${esc(ini)}</span><div class="who"><p class="label-s">${esc(u.name)}</p><p class="caption">${esc(D().settings.company?.name || 'Cété Studio')}</p></div>
       <button class="icon-btn" data-act="logout" aria-label="Se déconnecter" title="Se déconnecter">${icon('logout')}</button></div>
   </aside><main class="main">${content}</main></div>`;
@@ -493,9 +497,14 @@ function viewConfig() {
 // numéros masqués : chacun est demandé au serveur seulement au clic (œil ou copie), puis remasqué en quittant la page.
 const docUrl = (id, dl = false) => `api/index.php?r=doc_file&id=${id}${dl ? '&dl=1' : ''}`;
 const fileSize = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(b / 1e3))} Ko`);
+function docCats() {
+  const docs = D().documents || [], list = (D().doc_categories || []).map((c) => ({ ...c }));
+  for (const d of docs) if (!list.some((c) => c.name === (d.category || 'Divers'))) list.push({ id: null, name: d.category || 'Divers' });
+  return list;
+}
 function viewPerso() {
   const docs = D().documents || [], nums = D().doc_numbers || [];
-  const cats = [...new Set(docs.map((d) => d.category || 'Divers'))];
+  const cats = docCats();
   const numRow = (n) => {
     const shown = Object.prototype.hasOwnProperty.call(S.docRevealed, n.id);
     return `<div class="list-row cred doc-num"><button class="stack" data-act="edit-docnum" data-id="${n.id}" title="Modifier"><span class="caption">${esc(n.label)}</span>
@@ -506,17 +515,107 @@ function viewPerso() {
   const card = (d) => {
     const img = d.mime.startsWith('image/') && d.mime !== 'image/heic';
     return `<article class="card doc">
-      <button class="doc-thumb ${S.showDocs ? '' : 'blur'}" data-act="doc-view" data-id="${d.id}" aria-label="Voir ${esc(d.name)}">${img ? `<img src="${docUrl(d.id)}" alt="" loading="lazy">` : `<span class="doc-icon">${icon('file')}<b>${esc(d.mime === 'application/pdf' ? 'PDF' : d.mime)}</b></span>`}</button>
+      <button class="doc-thumb ${S.showDocs ? '' : 'blur'}" data-act="doc-view" data-id="${d.id}" aria-label="Voir ${esc(d.name)}">${img ? `<img src="${docUrl(d.id)}&v=${encodeURIComponent(d.updated_at || '')}" alt="" loading="lazy">` : `<span class="doc-icon">${icon('file')}<b>${esc(d.mime === 'application/pdf' ? 'PDF' : d.mime)}</b></span>`}</button>
       <div class="doc-head"><span class="stack"><span class="label-m">${esc(d.name)}</span><span class="caption">${esc(d.filename)} · ${fileSize(d.size)}</span></span>
         <span class="cred-tools"><button class="icon-btn" data-act="doc-view" data-id="${d.id}" aria-label="Voir ${esc(d.name)}" title="Voir">${icon('eye')}</button>
-          <a class="icon-btn" href="${docUrl(d.id, true)}" download aria-label="Télécharger ${esc(d.name)}" title="Télécharger">${icon('download')}</a></span></div>
+          <a class="icon-btn" href="${docUrl(d.id, true)}" download aria-label="Télécharger ${esc(d.name)}" title="Télécharger">${icon('download')}</a>
+          <button class="icon-btn" data-act="edit-doc" data-id="${d.id}" aria-label="Modifier ${esc(d.name)}" title="Modifier">${icon('pen')}</button></span></div>
       ${nums.filter((n) => n.document_id === d.id).map(numRow).join('')}
       <button class="kadd more" data-act="new-docnum" data-id="${d.id}">${icon('plus')}Ajouter un numéro</button></article>`;
   };
-  return topbar('Espace personnel', 'Documents chiffrés sur le serveur · copie du dossier Dropbox Espace_Personnel',
-    `<button class="btn secondary" data-act="docs-toggle" aria-pressed="${S.showDocs}">${icon(S.showDocs ? 'eye-off' : 'eye')}${S.showDocs ? 'Flouter les aperçus' : 'Afficher les aperçus'}</button>`)
-    + (docs.length ? cats.map((c) => `<section class="doc-cat"><h2 class="h-s">${esc(c)}</h2><div class="doc-grid">${docs.filter((d) => (d.category || 'Divers') === c).map(card).join('')}</div></section>`).join('')
-      : `<section class="card">${empty('Aucun document pour le moment.')}</section>`);
+  const section = (c, i) => {
+    const list = docs.filter((d) => (d.category || 'Divers') === c.name);
+    const tools = c.id ? `<span class="cred-tools">
+        <button class="icon-btn" data-act="doccat-move" data-id="${c.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter ${esc(c.name)}" title="Monter">${icon('up')}</button>
+        <button class="icon-btn" data-act="doccat-move" data-id="${c.id}" data-dir="1" ${i === cats.length - 1 ? 'disabled' : ''} aria-label="Descendre ${esc(c.name)}" title="Descendre">${icon('down')}</button>
+        <button class="icon-btn" data-act="edit-doccat" data-id="${c.id}" aria-label="Modifier la catégorie ${esc(c.name)}" title="Renommer ou supprimer">${icon('pen')}</button></span>` : '';
+    return `<section class="doc-cat" id="doccat-${i}" data-cat="${i}"><div class="doc-cat-head"><h2 class="h-s">${esc(c.name)} <span class="caption">${list.length}</span></h2>${tools}</div>
+      <div class="doc-grid">${list.map(card).join('')}<button class="doc-add" data-act="new-doc" data-cat="${esc(c.name)}">${icon('plus')}<span>Ajouter un document</span><span class="caption">PDF, PNG, JPEG, WebP ou HEIC</span></button></div></section>`;
+  };
+  const nav = cats.length ? `<nav class="doc-nav" aria-label="Catégories">${cats.map((c, i) => `<button data-act="doccat-jump" data-id="${i}">${esc(c.name)}</button>`).join('')}
+      <button class="doc-nav-new" data-act="new-doccat">${icon('plus')}Catégorie</button></nav>` : '';
+  return topbar('Espace personnel', 'Documents chiffrés sur le serveur',
+    `<button class="btn secondary" data-act="docs-toggle" aria-pressed="${!S.showDocs}">${icon(S.showDocs ? 'eye-off' : 'eye')}${S.showDocs ? 'Masquer les aperçus' : 'Afficher les aperçus'}</button>
+     <button class="btn" data-act="new-doc">${icon('plus')}Ajouter un document</button>`)
+    + nav
+    + (cats.length ? cats.map(section).join('')
+      : `<section class="card">${empty('Aucune catégorie pour le moment.')}<button class="kadd more" data-act="new-doccat">${icon('plus')}Créer une catégorie</button></section>`);
+}
+function docJump(i) {
+  const sec = document.getElementById(`doccat-${i}`);
+  if (!sec) return;
+  const nav = $('.doc-nav');
+  window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - (nav ? nav.offsetHeight + 16 : 16), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+/** Menu des catégories : surligne la catégorie visible pendant le défilement. */
+function persoAfter(app) {
+  const nav = $('.doc-nav', app);
+  if (!nav) return;
+  const btns = [...nav.querySelectorAll('[data-act="doccat-jump"]')];
+  const secs = [...app.querySelectorAll('.doc-cat')];
+  const update = () => {
+    if (route() !== 'perso') { window.removeEventListener('scroll', update); return; }
+    const y = nav.getBoundingClientRect().bottom + 40;
+    let cur = 0;
+    secs.forEach((s, i) => { if (s.getBoundingClientRect().top <= y) cur = i; });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = secs.length - 1;
+    btns.forEach((b, i) => b.setAttribute('aria-current', i === cur ? 'true' : 'false'));
+    nav.classList.toggle('stuck', nav.getBoundingClientRect().top <= 1);
+  };
+  window.removeEventListener('scroll', S.persoScroll || (() => {}));
+  S.persoScroll = update;
+  window.addEventListener('scroll', update, { passive: true });
+  update();
+}
+async function apiUpload(route, fd) {
+  let res;
+  try { res = await fetch(`api/index.php?r=${route}`, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF': S.csrf || '' }, body: fd }); } catch { throw new Error('Connexion au serveur impossible.'); }
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 401 && S.user) { S.user = null; boot(); }
+  if (!res.ok) throw new Error(json.error || (res.status === 413 ? 'Fichier trop volumineux pour le serveur.' : 'Erreur inattendue.'));
+  return json;
+}
+const DOC_ACCEPT = 'application/pdf,image/png,image/jpeg,image/webp,image/heic,.heic';
+function docModal(d, category) {
+  const catOptions = docCats().map((c) => [c.name, c.name]);
+  modal({ title: d ? d.name : 'Nouveau document', submit: d ? 'Enregistrer' : 'Ajouter',
+    values: d ? { name: d.name, category: d.category || 'Divers' } : { category: category || catOptions[0]?.[0] || '' },
+    fields: [
+      { name: 'file', label: d ? 'Remplacer le fichier (facultatif)' : 'Fichier', type: 'file', accept: DOC_ACCEPT, required: !d, wide: true },
+      { name: 'name', label: 'Nom', wide: true, placeholder: d ? '' : 'Repris du nom du fichier si vide' },
+      { name: 'category', label: 'Catégorie', type: 'select', options: [...catOptions, ['__new', '+ Nouvelle catégorie…']], required: true },
+      { name: 'new_category', label: 'Nom de la nouvelle catégorie', placeholder: 'Logement, Impôts…' }],
+    note: 'Le fichier est chiffré sur le serveur (20 Mo maximum).',
+    onSubmit: async (v) => {
+      const cat = v.category === '__new' ? (v.new_category || '').trim() : v.category;
+      if (!cat) throw new Error('Donne un nom à la nouvelle catégorie.');
+      const file = v.file instanceof File && v.file.size ? v.file : null;
+      if (file && file.size > 20e6) throw new Error('Fichier trop volumineux (20 Mo maximum).');
+      if (!d && !file) throw new Error('Choisis un fichier.');
+      const fd = new FormData();
+      if (file) {
+        fd.append('file', file);
+        if (d) fd.append('id', d.id); else { fd.append('name', v.name || ''); fd.append('category', cat); }
+        await apiUpload('doc_upload', fd);
+      }
+      if (d) await api('doc_save', { id: d.id, name: v.name || d.name, category: cat });
+      toast(d ? 'Document mis à jour.' : 'Document ajouté.');
+      await reload();
+    },
+    onDelete: d && (async () => { await api('doc_delete', { id: d.id }); await reload(); }) });
+  const root = $('#modal-root'), sel = $('select[name=category]', root), extra = $('input[name=new_category]', root)?.closest('.field');
+  const sync = () => { extra.hidden = sel.value !== '__new'; if (!extra.hidden) $('input', extra).focus(); };
+  sel.addEventListener('change', sync); extra.hidden = true;
+  const fileIn = $('input[type=file]', root), nameIn = $('input[name=name]', root);
+  fileIn.addEventListener('change', () => { const f = fileIn.files[0]; if (f && !nameIn.value.trim()) nameIn.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim(); });
+}
+function docCatModal(c) {
+  const count = c ? (D().documents || []).filter((d) => (d.category || 'Divers') === c.name).length : 0;
+  modal({ title: c ? 'Catégorie' : 'Nouvelle catégorie', submit: c ? 'Enregistrer' : 'Créer', values: c ? { name: c.name } : {},
+    fields: [{ name: 'name', label: 'Nom', required: true, wide: true, placeholder: 'Logement, Impôts, Véhicule…' }],
+    note: c ? (count ? `Supprimer n'est possible qu'une fois vide (${count} document${count > 1 ? 's' : ''} dedans).` : 'Catégorie vide : elle peut être supprimée.') : 'Elle s\'ajoute à la fin de la page et au menu.',
+    onSubmit: async (v) => { await api('doc_category', { id: c?.id, name: v.name }); await reload(); },
+    onDelete: c && (async () => { await api('doc_category_delete', { id: c.id }); await reload(); }) });
 }
 function docViewer(d) {
   if (!d.mime.startsWith('image/') || d.mime === 'image/heic') { window.open(docUrl(d.id), '_blank', 'noopener'); return; }
@@ -549,6 +648,7 @@ function render() {
   applyDynamicStyles(app);
   document.title = `${NAV.find((n) => n[0] === route())[1]} — Cété`;
   if (route() === 'calendrier') CAL.after(app);
+  if (route() === 'perso') persoAfter(app);
   if (S.newTaskCol) $('.knew input[name=title]')?.focus();
   else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
 }
@@ -559,6 +659,7 @@ function modal({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, o
   const control = (f) => {
     const v = values[f.name] ?? f.value ?? '';
     if (f.type === 'checkbox') return `<span class="check"><input type="checkbox" name="${f.name}" ${v === true || v === 'on' || v === 1 ? 'checked' : ''}></span>`;
+    if (f.type === 'file') return `<input class="input" name="${f.name}" type="file" ${f.accept ? `accept="${esc(f.accept)}"` : ''} ${f.required ? 'required' : ''}>`;
     if (f.type === 'textarea') return `<textarea class="input" name="${f.name}" rows="${f.rows || 5}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
     if (f.type === 'select') return `<select class="input" name="${f.name}" ${f.required ? 'required' : ''}>${f.placeholder ? `<option value="">${f.placeholder}</option>` : ''}${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
     return `<input class="input" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''} placeholder="${esc(f.placeholder || '')}">`;
@@ -709,6 +810,12 @@ const ACTIONS = {
   'docs-toggle': () => { S.showDocs = !S.showDocs; render(); },
   'doc-view': (id) => docViewer((D().documents || []).find((d) => d.id === Number(id))),
   'new-docnum': (id) => docNumModal(null, Number(id)),
+  'new-doc': (id, el) => docModal(null, el?.dataset.cat),
+  'edit-doc': (id) => docModal((D().documents || []).find((d) => d.id === Number(id))),
+  'new-doccat': () => docCatModal(null),
+  'edit-doccat': (id) => docCatModal((D().doc_categories || []).find((c) => c.id === Number(id))),
+  'doccat-move': async (id, el) => { await api('doc_category_move', { id: Number(id), dir: Number(el.dataset.dir) }); await reload(); },
+  'doccat-jump': (id) => docJump(id),
   'edit-docnum': (id) => docNumModal((D().doc_numbers || []).find((n) => n.id === Number(id))),
   'docnum-reveal': async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.docRevealed, id)) delete S.docRevealed[id]; else S.docRevealed[id] = await docReveal(id); render(); },
   'docnum-copy': async (id) => { await navigator.clipboard.writeText(await docReveal(Number(id))); toast('Numéro copié.'); },
@@ -817,7 +924,7 @@ window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null
 const CAL = window.CeteCalendar;
 CAL.init({ S, api, esc, icon, empty, topbar, render, route, modal, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
 
-window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; S.docRevealed = {}; S.showDocs = false; render(); window.scrollTo(0, 0); } });
+window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; S.docRevealed = {}; S.showDocs = true; render(); window.scrollTo(0, 0); } });
 
 async function boot() {
   const app = $('#app');

@@ -31,7 +31,10 @@ if ($route === 'status') {
 
 if ($method !== 'POST' && !in_array($route, ['data', 'doc_file'], true)) fail(405, 'Méthode non autorisée.');
 // Les écritures n'acceptent que du JSON envoyé par l'application elle-même.
-if ($method === 'POST' && !str_starts_with((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json')) fail(415, 'Format non accepté.');
+// Seule exception : l'envoi d'un document de l'espace personnel (multipart), toujours protégé par le jeton X-CSRF.
+$ctype = (string)($_SERVER['CONTENT_TYPE'] ?? '');
+$upload = $route === 'doc_upload' && str_starts_with($ctype, 'multipart/form-data');
+if ($method === 'POST' && !$upload && !str_starts_with($ctype, 'application/json')) fail(415, 'Format non accepté.');
 
 if ($route === 'setup') {
     if ($installed) fail(409, 'Application déjà installée.');
@@ -129,7 +132,7 @@ if ($route === 'data') {
 }
 
 $uid = require_auth(true);
-$in = body();
+$in = $upload ? [] : body();
 
 try {
 switch ($route) {
@@ -188,6 +191,24 @@ switch ($route) {
 
     case 'doc_import':
         out(doc_import(db(), $in));
+
+    case 'doc_upload':
+        if (!$upload) fail(415, 'Envoi de fichier attendu.');
+        out(doc_upload(db()));
+
+    case 'doc_save':
+        out(doc_save(db(), $in));
+
+    case 'doc_category':
+        out(doc_category_save(db(), $in));
+
+    case 'doc_category_move':
+        doc_category_move(db(), (int)($in['id'] ?? 0), (int)($in['dir'] ?? 0));
+        out(['ok' => true]);
+
+    case 'doc_category_delete':
+        doc_category_delete(db(), (int)($in['id'] ?? 0));
+        out(['ok' => true]);
 
     case 'doc_number':
         out(doc_number_save(db(), $in));

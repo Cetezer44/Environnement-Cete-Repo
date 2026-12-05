@@ -31,6 +31,119 @@ function docs_schema(PDO $pdo): void
         mime VARCHAR(80) NOT NULL, size INT NOT NULL DEFAULT 0, source VARCHAR(500) NOT NULL DEFAULT '', position INT NOT NULL DEFAULT 0, updated_at VARCHAR(32) NOT NULL DEFAULT '')$end");
     $pdo->exec("CREATE TABLE IF NOT EXISTS doc_numbers (id $pk, document_id INT NOT NULL, label VARCHAR(120) NOT NULL, secret TEXT, position INT NOT NULL DEFAULT 0,
         FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE)$end");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS doc_categories (id $pk, name VARCHAR(120) NOT NULL, position INT NOT NULL DEFAULT 0)$end");
+    if (!(int)$pdo->query('SELECT COUNT(*) FROM doc_categories')->fetchColumn()) { // reprend les catégories des documents déjà importés, dans leur ordre
+        $i = 0;
+        $ins = $pdo->prepare('INSERT INTO doc_categories (name, position) VALUES (?, ?)');
+        foreach ($pdo->query("SELECT category FROM documents WHERE category <> '' GROUP BY category ORDER BY MIN(position)")->fetchAll(PDO::FETCH_COLUMN) as $c) $ins->execute([$c, ++$i]);
+    }
+}
+
+/** Garantit qu'une catégorie existe (création à la fin de la liste) et renvoie son nom nettoyé. */
+function doc_category_ensure(PDO $pdo, string $name): string
+{
+    $name = mb_substr(trim($name), 0, 120);
+    if ($name === '') api_error(422, 'Choisis une catégorie.');
+    $st = $pdo->prepare('SELECT COUNT(*) FROM doc_categories WHERE name = ?');
+    $st->execute([$name]);
+    if (!$st->fetchColumn()) {
+        $pos = (int)$pdo->query('SELECT COALESCE(MAX(position), 0) + 1 FROM doc_categories')->fetchColumn();
+        $pdo->prepare('INSERT INTO doc_categories (name, position) VALUES (?, ?)')->execute([$name, $pos]);
+    }
+    return $name;
+}
+
+/** Création ou renommage d'une catégorie (les documents suivent le nouveau nom). */
+function doc_category_save(PDO $pdo, array $in): array
+{
+    $id = (int)($in['id'] ?? 0);
+    $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 120);
+    if ($name === '') api_error(422, 'Donne un nom à la catégorie.');
+    $st = $pdo->prepare('SELECT id FROM doc_categories WHERE name = ? AND id <> ?');
+    $st->execute([$name, $id]);
+    if ($st->fetchColumn()) api_error(409, 'Cette catégorie existe déjà.');
+    if (!$id) return ['name' => doc_category_ensure($pdo, $name)];
+    $st = $pdo->prepare('SELECT name FROM doc_categories WHERE id = ?');
+    $st->execute([$id]);
+    $old = $st->fetchColumn();
+    if ($old === false) api_error(404, 'Catégorie introuvable.');
+    $pdo->prepare('UPDATE doc_categories SET name = ? WHERE id = ?')->execute([$name, $id]);
+    $pdo->prepare('UPDATE documents SET category = ? WHERE category = ?')->execute([$name, $old]);
+    return ['name' => $name];
+}
+
+/** Monte (-1) ou descend (+1) une catégorie dans la page. */
+function doc_category_move(PDO $pdo, int $id, int $dir): void
+{
+    $ids = $pdo->query('SELECT id FROM doc_categories ORDER BY position, id')->fetchAll(PDO::FETCH_COLUMN);
+    $ids = array_map('intval', $ids);
+    $i = array_search($id, $ids, true);
+    $j = $i === false ? false : $i + ($dir < 0 ? -1 : 1);
+    if ($j === false || $j < 0 || $j >= count($ids)) return;
+    [$ids[$i], $ids[$j]] = [$ids[$j], $ids[$i]];
+    $up = $pdo->prepare('UPDATE doc_categories SET position = ? WHERE id = ?');
+    foreach ($ids as $k => $cid) $up->execute([$k + 1, $cid]);
+}
+
+function doc_category_delete(PDO $pdo, int $id): void
+{
+    $st = $pdo->prepare('SELECT COUNT(*) FROM documents d JOIN doc_categories c ON c.name = d.category WHERE c.id = ?');
+    $st->execute([$id]);
+    $n = (int)$st->fetchColumn();
+    if ($n) api_error(409, "Cette catégorie contient encore $n document" . ($n > 1 ? 's' : '') . ' : ' . ($n > 1 ? 'déplace-les ou supprime-les' : 'déplace-le ou supprime-le') . ' d\'abord.');
+    $pdo->prepare('DELETE FROM doc_categories WHERE id = ?')->execute([$id]);
+}
+
+/** Nom et catégorie d'un document. */
+function doc_save(PDO $pdo, array $in): array
+{
+    $id = (int)($in['id'] ?? 0);
+    $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 190);
+    if ($name === '') api_error(422, 'Donne un nom au document.');
+    $cat = doc_category_ensure($pdo, (string)($in['category'] ?? ''));
+    $pdo->prepare('UPDATE documents SET name = ?, category = ? WHERE id = ?')->execute([$name, $cat, $id]);
+    return ['id' => $id];
+}
+
+/** Chiffre le contenu d'un document et l'écrit dans private/docs. */
+function doc_store_file(int $id, string &$body): void
+{
+    $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+    if (file_put_contents(doc_file_path($id), $nonce . sodium_crypto_secretbox($body, $nonce, vault_key()), LOCK_EX) === false) api_error(500, 'Écriture du document impossible sur le serveur.');
+    @chmod(doc_file_path($id), 0600);
+    sodium_memzero($body);
+}
+
+/** Envoi d'un fichier depuis l'ordinateur : nouveau document, ou remplacement du fichier d'un document existant (id). */
+function doc_upload(PDO $pdo): array
+{
+    $f = $_FILES['file'] ?? null;
+    if (!$f) api_error(413, 'Fichier manquant ou trop volumineux pour le serveur (limite : ' . ini_get('post_max_size') . ').');
+    $err = (int)$f['error'];
+    if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) api_error(413, 'Fichier trop volumineux pour le serveur (limite : ' . ini_get('upload_max_filesize') . ').');
+    if ($err !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) api_error(422, "Envoi du fichier interrompu (code $err).");
+    if ($f['size'] > DOC_MAX) api_error(413, 'Fichier trop volumineux (20 Mo maximum).');
+    $body = (string)file_get_contents($f['tmp_name']);
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->buffer($body) ?: 'application/octet-stream';
+    if (!isset(DOC_MIMES[$mime])) api_error(415, 'Format non pris en charge : PDF, PNG, JPEG, WebP ou HEIC.');
+    $filename = mb_substr(basename((string)$f['name']), 0, 190) ?: 'document.' . DOC_MIMES[$mime];
+    $id = (int)($_POST['id'] ?? 0);
+    $now = date('c');
+    if ($id) {
+        $st = $pdo->prepare('SELECT COUNT(*) FROM documents WHERE id = ?');
+        $st->execute([$id]);
+        if (!$st->fetchColumn()) api_error(404, 'Document introuvable.');
+        $pdo->prepare('UPDATE documents SET filename = ?, mime = ?, size = ?, updated_at = ? WHERE id = ?')->execute([$filename, $mime, strlen($body), $now, $id]);
+    } else {
+        $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 190) ?: preg_replace('/\.[^.]+$/', '', $filename);
+        $cat = doc_category_ensure($pdo, (string)($_POST['category'] ?? ''));
+        $pos = (int)$pdo->query('SELECT COALESCE(MAX(position), 0) + 1 FROM documents')->fetchColumn();
+        $pdo->prepare('INSERT INTO documents (category, name, filename, mime, size, source, position, updated_at) VALUES (?, ?, ?, ?, ?, \'\', ?, ?)')
+            ->execute([$cat, $name, $filename, $mime, strlen($body), $pos, $now]);
+        $id = (int)$pdo->lastInsertId();
+    }
+    doc_store_file($id, $body);
+    return ['id' => $id, 'mime' => $mime];
 }
 
 /** Liste pour le navigateur : jamais les numéros eux-mêmes. */
@@ -40,7 +153,9 @@ function docs_public(PDO $pdo): array
     $nums = $pdo->query("SELECT id, document_id, label, position, CASE WHEN secret IS NULL OR secret = '' THEN 0 ELSE 1 END AS has_value FROM doc_numbers ORDER BY document_id, position, id")->fetchAll();
     foreach ($docs as &$d) { $d['id'] = (int)$d['id']; $d['size'] = (int)$d['size']; $d['position'] = (int)$d['position']; }
     foreach ($nums as &$n) { foreach (['id', 'document_id', 'position', 'has_value'] as $k) $n[$k] = (int)$n[$k]; }
-    return ['documents' => $docs, 'doc_numbers' => $nums];
+    $cats = $pdo->query('SELECT id, name FROM doc_categories ORDER BY position, id')->fetchAll();
+    foreach ($cats as &$c) $c['id'] = (int)$c['id'];
+    return ['documents' => $docs, 'doc_numbers' => $nums, 'doc_categories' => $cats];
 }
 
 /** Importe (ou remplace) un document depuis un lien de téléchargement Dropbox temporaire. */
@@ -77,10 +192,8 @@ function doc_import(PDO $pdo, array $in): array
             ->execute([$category, $name, $filename, $mime, strlen($body), $source, $pos, $now]);
         $id = (int)$pdo->lastInsertId();
     }
-    $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
-    if (file_put_contents(doc_file_path($id), $nonce . sodium_crypto_secretbox($body, $nonce, vault_key()), LOCK_EX) === false) api_error(500, 'Écriture du document impossible sur le serveur.');
-    @chmod(doc_file_path($id), 0600);
-    sodium_memzero($body);
+    if ($category !== '') doc_category_ensure($pdo, $category);
+    doc_store_file($id, $body);
     return ['id' => $id, 'mime' => $mime];
 }
 

@@ -84,7 +84,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -111,7 +111,7 @@ function migrate(PDO $pdo): void
         try { $pdo->exec("ALTER TABLE clients ADD COLUMN phone VARCHAR(64) NOT NULL DEFAULT ''"); } catch (Throwable $e) { /* colonne déjà présente */ }
         foreach (schema(($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? 'sqlite' : 'mysql') as $sql) if (str_contains($sql, 'TABLE IF NOT EXISTS contacts')) $pdo->exec($sql);
     }
-    if ($v < 7 && function_exists('docs_schema')) docs_schema($pdo); // espace personnel : documents chiffrés + numéros
+    if ($v < 8 && function_exists('docs_schema')) docs_schema($pdo); // espace personnel : documents chiffrés, numéros (v7), catégories (v8)
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 
