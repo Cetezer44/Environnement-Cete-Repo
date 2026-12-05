@@ -292,11 +292,22 @@ function gmailUrl(to) {
   if (/@gmail\.com$/i.test(S.user?.email || '')) p.set('authuser', S.user.email);
   return `https://mail.google.com/mail/?${p}`;
 }
+// Sur Mac, le dossier Dropbox s'ouvre dans le Finder via le raccourci « Ouvrir Dropbox » (app Raccourcis) ; ⌥-clic garde la version web.
+const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+function dropboxLocal(url) {
+  const m = /^https:\/\/www\.dropbox\.com\/home\/(.+)$/i.exec(url || '');
+  if (!m || !IS_MAC) return '';
+  let path; try { path = decodeURIComponent(m[1]); } catch { return ''; }
+  return `shortcuts://run-shortcut?name=${encodeURIComponent('Ouvrir Dropbox')}&input=text&text=${encodeURIComponent(path)}`;
+}
 function shortcutsBlock(c) {
   const items = [['folder', 'Dropbox', safeUrl(c.dropbox_url)], ['frame', 'Figma', safeUrl(c.figma_url)], ['globe', 'Site', safeUrl(c.website)], ['mail', 'E-mail', c.email ? gmailUrl(c.email) : '']];
-  return `<div class="shortcuts">${items.map(([ic, lab, url]) => url
+  return `<div class="shortcuts">${items.map(([ic, lab, url]) => {
+    const local = lab === 'Dropbox' ? dropboxLocal(url) : '';
+    if (local) return `<a class="shortcut" href="${esc(local)}" data-web="${esc(url)}" title="Ouvrir dans le Finder (⌥-clic : Dropbox web)">${icon(ic)}<span>${lab}</span></a>`;
+    return url
     ? `<a class="shortcut" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${lab === 'E-mail' ? 'Nouveau mail à ' + esc(c.email) : 'Ouvrir ' + esc(url)}">${icon(ic)}<span>${lab}</span></a>`
-    : `<button class="shortcut empty-link" data-act="edit-links" data-id="${c.id}" title="Ajouter le lien ${lab}">${icon(ic)}<span>${lab}</span></button>`).join('')}
+    : `<button class="shortcut empty-link" data-act="edit-links" data-id="${c.id}" title="Ajouter le lien ${lab}">${icon(ic)}<span>${lab}</span></button>`; }).join('')}
     <button class="icon-btn" data-act="edit-links" data-id="${c.id}" aria-label="Modifier les raccourcis de ${esc(c.name)}" title="Modifier les liens">${icon('pen')}</button></div>`;
 }
 function linksModal(c) {
@@ -575,6 +586,7 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
 });
+document.addEventListener('click', (e) => { const a = e.target.closest('a[data-web]'); if (a && e.altKey) { e.preventDefault(); window.open(a.dataset.web, '_blank', 'noopener'); } }, true);
 document.addEventListener('input', (e) => { if (e.target.matches('[data-search-input]')) filterClients(e.target.value); });
 document.addEventListener('change', guard(async (e) => {
   const el = e.target.closest('[data-change]');
