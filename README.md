@@ -67,4 +67,4 @@ Le bouton Dropbox d'une fiche client envoie un lien `cete-finder://open/<chemin>
 
 ## Calendrier (Google Agenda)
 
-Page « Calendrier » : vues jour, 3 jours, semaine et mois (raccourcis ← → T, J 3 S M). Les agendas se relient dans Configuration › Agendas avec leur « Adresse secrète au format iCal » (Google Agenda › Paramètres › l'agenda › Intégrer l'agenda). Lecture seule ; l'adresse est chiffrée par le coffre et le flux est mis en cache 5 minutes dans `cache/` (bloqué par `.htaccess`). Double-clic dans la grille ou « Nouvel événement » : création dans Google Agenda.
+Page « Calendrier » : vues jour, 3 jours, semaine et mois (raccourcis ← → T, J 3 S M, N pour un nouvel événement). Connexion par l'API Google Calendar (projet Google Cloud « environnement-cete », client OAuth « Dashboard Cete », URI de redirection `https://dashboard.cete.studio/api/oauth.php`) : Configuration › Google Agenda. Le secret client et le jeton de rafraîchissement sont chiffrés par le coffre. Création, modification, suppression, glisser-déposer et redimensionnement dans la grille.

@@ -2,7 +2,6 @@
 // Environnement Cete — point d'entrée unique de l'API (JSON). Route : /api/index.php?r=<action>
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
-require __DIR__ . '/ical.php';
 require __DIR__ . '/google.php';
 
 set_exception_handler(function (Throwable $e) {
@@ -118,7 +117,6 @@ if ($route === 'data') {
     unset($rows, $r);
     $data['settings'] = [];
     foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
-    $data['calendars'] = calendars_public(); // sans les adresses iCal
     $data['google'] = g_public(); // sans secret ni jeton
     out($data);
 }
@@ -163,12 +161,8 @@ switch ($route) {
         db()->prepare('DELETE FROM credentials WHERE id = ?')->execute([(int)($in['id'] ?? 0)]);
         out(['ok' => true]);
 
-    case 'calendar': // événements (Google Agenda via l'API + agendas iCal) sur une période (≤ 62 jours)
-        $ical = calendar_events((string)($in['from'] ?? ''), (string)($in['to'] ?? ''), !empty($in['fresh']));
-        try { $gg = g_events((string)$in['from'], (string)$in['to']); } catch (Throwable $e) { $gg = ['events' => [], 'errors' => ['Google Agenda']]; }
-        $all = array_merge($gg['events'], $ical['events']);
-        usort($all, fn($x, $y) => [$x['start'], $x['end']] <=> [$y['start'], $y['end']]);
-        out(['events' => $all, 'errors' => array_merge($gg['errors'], $ical['errors'])]);
+    case 'calendar': // événements Google Agenda sur une période (≤ 62 jours)
+        out(g_events((string)($in['from'] ?? ''), (string)($in['to'] ?? '')));
 
     case 'google_client':
         out(['google' => g_set_client($in)]);
@@ -190,12 +184,6 @@ switch ($route) {
 
     case 'event_delete':
         out(g_event_delete($in));
-
-    case 'calendar_save':
-        out(['calendars' => calendar_save($in)]);
-
-    case 'calendar_delete':
-        out(['calendars' => calendar_delete((string)($in['id'] ?? ''))]);
 
     case 'reveal': // dévoile un seul mot de passe, à la demande
         $st = db()->prepare('SELECT secret FROM credentials WHERE id = ?');

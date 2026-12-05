@@ -1,4 +1,4 @@
-// Environnement Cete — page Calendrier : agendas Google (adresse iCal secrète, lecture seule).
+// Environnement Cete — page Calendrier : Google Agenda (API, lecture et écriture).
 // Vues jour, 3 jours, semaine et mois. Les événements arrivent du serveur en heure de Paris.
 'use strict';
 
@@ -60,7 +60,7 @@ window.CeteCalendar = (() => {
   }
   const events = () => { const [a, b] = range(); return st.cache[`${a}_${b}`]; };
   const gcals = () => (ctx.D().google?.connected ? ctx.D().google.calendars : []) || [];
-  const allCals = () => [...gcals().filter((c) => c.on).map((c) => ({ ...c, id: 'g:' + c.id })), ...(ctx.D().calendars || [])];
+  const allCals = () => gcals().filter((c) => c.on).map((c) => ({ ...c, id: 'g:' + c.id }));
   const writable = () => gcals().filter((c) => c.writable);
   const calOf = (e) => allCals().find((c) => c.id === e.cal) || { name: '', color: '#8fa98b' };
   const color = (e) => calOf(e).color;
@@ -146,7 +146,7 @@ window.CeteCalendar = (() => {
     st.date = st.date || ctx.isoToday();
     const cals = allCals();
     const create = writable().length ? `<button class="btn" data-act="cal-new">Nouvel événement</button>` : `<a class="btn" href="${createUrl()}" target="_blank" rel="noopener noreferrer">Nouvel événement</a>`;
-    if (!cals.length && !ctx.D().google?.connected) {
+    if (!ctx.D().google?.connected) {
       return topbar('Calendrier', 'Synchronisé avec Google Agenda', '') + `<section class="card cal-empty"><h2 class="h-s">Connecte ton Google Agenda</h2>
         <p class="caption">Configuration › Agendas › « Connecter Google Agenda » : tes agendas s'affichent ici et tu peux créer, modifier, déplacer ou supprimer des événements.</p>
         <button class="btn" data-act="cal-setup">Ajouter un agenda</button></section>`;

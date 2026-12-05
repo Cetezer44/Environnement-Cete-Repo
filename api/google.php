@@ -4,6 +4,14 @@
 declare(strict_types=1);
 
 const G_SCOPE = 'https://www.googleapis.com/auth/calendar';
+const G_TZ = 'Europe/Paris';
+const G_MAX_DAYS = 62;
+
+function g_tz(?string $tzid, DateTimeZone $fallback): DateTimeZone
+{
+    if (!$tzid) return $fallback;
+    try { return new DateTimeZone($tzid); } catch (Throwable $e) { return $fallback; }
+}
 const G_API = 'https://www.googleapis.com/calendar/v3';
 
 function g_settings(): array
@@ -183,9 +191,12 @@ function g_toggle_calendar(string $id, bool $on): array
 /** Événements des agendas Google affichés, au format de la page Calendrier. */
 function g_events(string $from, string $to): array
 {
+    $tz = new DateTimeZone(G_TZ);
+    $a = DateTimeImmutable::createFromFormat('!Y-m-d', $from, $tz);
+    $b = DateTimeImmutable::createFromFormat('!Y-m-d', $to, $tz);
+    if (!$a || !$b || $b <= $a || $a->diff($b)->days > G_MAX_DAYS) api_error(422, 'Période invalide.');
     $g = g_settings();
     if (empty($g['refresh_token'])) return ['events' => [], 'errors' => []];
-    $tz = new DateTimeZone(ICAL_TZ);
     $timeMin = (new DateTimeImmutable($from, $tz))->format(DATE_RFC3339);
     $timeMax = (new DateTimeImmutable($to, $tz))->format(DATE_RFC3339);
     $out = [];
@@ -196,12 +207,12 @@ function g_events(string $from, string $to): array
         try {
             do {
                 $q = http_build_query(array_filter(['timeMin' => $timeMin, 'timeMax' => $timeMax, 'singleEvents' => 'true', 'orderBy' => 'startTime',
-                    'maxResults' => 500, 'timeZone' => ICAL_TZ, 'pageToken' => $page]));
+                    'maxResults' => 500, 'timeZone' => G_TZ, 'pageToken' => $page]));
                 $r = g_api('GET', '/calendars/' . rawurlencode($cal['id']) . '/events?' . $q);
                 foreach ($r['items'] ?? [] as $e) {
                     if (($e['status'] ?? '') === 'cancelled') continue;
                     $allDay = isset($e['start']['date']);
-                    $at = fn(array $p) => (new DateTimeImmutable($p['dateTime'], ical_tz($p['timeZone'] ?? null, $tz)))->setTimezone($tz)->format('Y-m-d\TH:i');
+                    $at = fn(array $p) => (new DateTimeImmutable($p['dateTime'], g_tz($p['timeZone'] ?? null, $tz)))->setTimezone($tz)->format('Y-m-d\TH:i');
                     $s = $allDay ? $e['start']['date'] : $at($e['start']);
                     $en = $allDay ? $e['end']['date'] : $at($e['end']);
                     $out[] = [
@@ -239,8 +250,8 @@ function g_event_save(array $in): array
     if (!preg_match($re, $start) || !preg_match($re, $end)) api_error(422, 'Dates invalides.');
     if ($end < $start || (!$allDay && $end === $start)) api_error(422, 'La fin doit être après le début.');
     $body = [
-        'start' => $allDay ? ['date' => $start, 'dateTime' => null, 'timeZone' => null] : ['dateTime' => $start . ':00', 'timeZone' => ICAL_TZ, 'date' => null],
-        'end' => $allDay ? ['date' => $end, 'dateTime' => null, 'timeZone' => null] : ['dateTime' => $end . ':00', 'timeZone' => ICAL_TZ, 'date' => null],
+        'start' => $allDay ? ['date' => $start, 'dateTime' => null, 'timeZone' => null] : ['dateTime' => $start . ':00', 'timeZone' => G_TZ, 'date' => null],
+        'end' => $allDay ? ['date' => $end, 'dateTime' => null, 'timeZone' => null] : ['dateTime' => $end . ':00', 'timeZone' => G_TZ, 'date' => null],
     ];
     if (!isset($in['moveOnly'])) {
         $body['summary'] = mb_substr(trim((string)($in['title'] ?? '')), 0, 300) ?: '(Sans titre)';

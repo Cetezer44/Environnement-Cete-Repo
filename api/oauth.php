@@ -2,7 +2,6 @@
 // Retour de Google après « Connecter Google Agenda » (URI de redirection déclarée dans Google Cloud).
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
-require __DIR__ . '/ical.php';
 require __DIR__ . '/google.php';
 
 require_auth(false);

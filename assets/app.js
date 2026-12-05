@@ -456,17 +456,6 @@ async function googleAfterRedirect() {
   if (msg === 'ok') { toast('Google Agenda connecté.'); } else toast(msg, true);
 }
 
-const CAL_COLORS = [['#8fa98b', 'Sauge'], ['#c7a07a', 'Terre'], ['#d0745b', 'Brique'], ['#7f95b3', 'Ardoise'], ['#a28fc4', 'Lavande'], ['#d9c38f', 'Sable']];
-function calendarModal(c) {
-  modal({ title: c ? `Agenda · ${c.name}` : 'Relier un agenda Google', values: c ? { name: c.name, color: c.color } : { name: 'Agenda', color: CAL_COLORS[(D().calendars || []).length % CAL_COLORS.length][0] },
-    fields: [{ name: 'name', label: 'Nom', wide: true, required: true }, { name: 'color', label: 'Couleur', type: 'select', wide: true, options: CAL_COLORS },
-      { name: 'url', label: c ? 'Nouvelle adresse iCal (laisser vide pour garder l\'actuelle)' : 'Adresse secrète au format iCal', type: 'password', wide: true, placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics' }],
-    note: 'Google Agenda › ⚙ Paramètres › ton agenda › « Intégrer l\'agenda » › Adresse secrète au format iCal.',
-    submit: c ? 'Enregistrer' : 'Relier',
-    onSubmit: async (v) => { const r = await api('calendar_save', { ...v, id: c?.id }); S.data.calendars = r.calendars; CAL.reset(); render(); toast('Agenda enregistré.'); },
-    onDelete: c && (async () => { const r = await api('calendar_delete', { id: c.id }); S.data.calendars = r.calendars; CAL.reset(); render(); }) });
-}
-
 function viewConfig() {
   const st = D().settings, co = st.company || {}, bi = st.billing || {};
   const fields = (group, defs, values) => defs.map(([k, label]) => `<label class="field"><span>${label}</span><input class="input" name="${group}.${k}" value="${esc(values[k] ?? '')}"></label>`).join('');
@@ -480,9 +469,6 @@ function viewConfig() {
       <section class="card" id="entreprise"><div class="card-head"><h2 class="h-s">Entreprise</h2></div><div class="form-grid">${fields('company', COMPANY_FIELDS, co)}</div></section>
       <section class="card" id="facturation"><div class="card-head"><h2 class="h-s">Facturation</h2></div><div class="form-grid">${fields('billing', BILLING_FIELDS, bi)}</div></section>
       ${googleSection()}
-      <section class="card"><div class="card-head"><h2 class="h-s">Agendas iCal (lecture seule)</h2><button class="aside" type="button" data-act="cal-add">Ajouter par adresse iCal</button></div>
-        ${(D().calendars || []).map((c) => `<div class="list-row"><span class="cal-legend" data-css="--c:${c.color}"></span><button type="button" class="stack" data-act="cal-edit" data-id="${esc(c.id)}"><span class="label-m">${esc(c.name)}</span><span class="caption">Adresse iCal enregistrée (chiffrée)</span></button></div>`).join('') || empty('Aucun agenda relié.')}
-        <p class="note">Dans Google Agenda : ⚙ Paramètres › clique sur l'agenda à gauche › « Intégrer l'agenda » › copie l'« Adresse secrète au format iCal ». Lecture seule, actualisée toutes les 5 minutes. L'adresse est chiffrée sur le serveur et n'est plus jamais affichée.</p></section>
       <div class="row"><section class="card grow" id="connexions"><div class="card-head"><h2 class="h-s">Connexions</h2></div>${conn || empty('Aucune connexion déclarée.')}
           <p class="note">Repères déclaratifs. Seule la lecture de Tiime alimente l'application, via la tâche planifiée de Claude.</p></section>
         <section class="card grow" id="notifications"><div class="card-head"><h2 class="h-s">Notifications</h2></div>${notif || empty('Aucune préférence.')}
@@ -663,13 +649,11 @@ const ACTIONS = {
   'edit-cred': (id) => credModal(byId('credentials', id), null),
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
-  'cal-add': () => calendarModal(null),
   'g-client': () => googleClientModal(),
   'g-connect': async () => { const r = await api('google_auth', {}); location.href = r.url; },
   'g-toggle': async (id, el) => { const r = await api('google_toggle', { id, on: el.getAttribute('aria-checked') !== 'true' }); S.data.google = r.google; CAL.reset(); render(); },
   'g-refresh': async () => { const r = await api('google_refresh', {}); S.data.google = r.google; CAL.reset(); render(); toast('Liste des agendas actualisée.'); },
   'g-disconnect': async (id, el) => { if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.textContent = 'Confirmer la déconnexion'; return; } const r = await api('google_disconnect', {}); S.data.google = r.google; CAL.reset(); render(); },
-  'cal-edit': (id) => calendarModal((D().calendars || []).find((c) => c.id === id)),
   'copy-email': async (id, el) => { await navigator.clipboard.writeText(el.dataset.email); toast('Adresse copiée.'); },
   'edit-links': (id) => linksModal(clientById(Number(id))),
   'edit-billing': (id) => billingModal(clientById(Number(id))),
