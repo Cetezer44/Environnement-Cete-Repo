@@ -64,3 +64,7 @@ Le bouton Dropbox d'une fiche client envoie un lien `cete-finder://open/<chemin>
     curl -fsSL https://dashboard.cete.studio/tools/cete-finder.sh | bash
 
 ⌥-clic sur le bouton ouvre la version web de Dropbox.
+
+## Calendrier (Google Agenda)
+
+Page « Calendrier » : vues jour, 3 jours, semaine et mois (raccourcis ← → T, J 3 S M). Les agendas se relient dans Configuration › Agendas avec leur « Adresse secrète au format iCal » (Google Agenda › Paramètres › l'agenda › Intégrer l'agenda). Lecture seule ; l'adresse est chiffrée par le coffre et le flux est mis en cache 5 minutes dans `cache/` (bloqué par `.htaccess`). Double-clic dans la grille ou « Nouvel événement » : création dans Google Agenda.

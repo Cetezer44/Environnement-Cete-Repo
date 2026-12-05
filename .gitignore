@@ -2,3 +2,4 @@
 config.php
 *.sqlite
 .DS_Store
+cache/

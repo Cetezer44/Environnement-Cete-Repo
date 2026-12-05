@@ -2,6 +2,7 @@
 // Environnement Cete — point d'entrée unique de l'API (JSON). Route : /api/index.php?r=<action>
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
+require __DIR__ . '/ical.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('[cete] ' . $e->getMessage());
@@ -115,7 +116,8 @@ if ($route === 'data') {
     }
     unset($rows, $r);
     $data['settings'] = [];
-    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) $data['settings'][$s['k']] = json_decode($s['v'], true);
+    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if ($s['k'] !== 'calendars') $data['settings'][$s['k']] = json_decode($s['v'], true);
+    $data['calendars'] = calendars_public(); // sans les adresses iCal
     out($data);
 }
 
@@ -157,6 +159,15 @@ switch ($route) {
     case 'credential_delete':
         db()->prepare('DELETE FROM credentials WHERE id = ?')->execute([(int)($in['id'] ?? 0)]);
         out(['ok' => true]);
+
+    case 'calendar': // événements des agendas Google sur une période (≤ 62 jours)
+        out(calendar_events((string)($in['from'] ?? ''), (string)($in['to'] ?? ''), !empty($in['fresh'])));
+
+    case 'calendar_save':
+        out(['calendars' => calendar_save($in)]);
+
+    case 'calendar_delete':
+        out(['calendars' => calendar_delete((string)($in['id'] ?? ''))]);
 
     case 'reveal': // dévoile un seul mot de passe, à la demande
         $st = db()->prepare('SELECT secret FROM credentials WHERE id = ?');

@@ -24,6 +24,8 @@ const daysSince = (iso) => { const d = parseDate(iso); return d ? Math.round((to
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const ICONS = {
+  calendar: 'M3 5H17V17H3V5ZM3 8.5H17M7 3V6.5M13 3V6.5',
+  refresh: 'M16 10A6 6 0 1 1 14.2 5.8M16 3.5V7H12.5',
   grid: 'M3 3H9V9H3V3ZM11 3H17V9H11V3ZM3 11H9V17H3V11ZM11 11H17V17H11V11Z',
   wallet: 'M3 6H17M17 6L15 3H5L3 6V16H17V6ZM13 11H15',
   users: 'M2 17C2 14 4 12 7 12C10 12 12 14 12 17M14 12.5C16.5 12.5 18 14.2 18 17M4 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0ZM12.3 8a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0Z',
@@ -80,6 +82,8 @@ const snap = () => D().settings.snapshot || null;
 function applyDynamicStyles(root) {
   $$('[data-h]', root).forEach((el) => { el.style.height = el.dataset.h + 'px'; });
   $$('[data-w]', root).forEach((el) => { el.style.width = el.dataset.w + '%'; });
+  // Positions et couleurs calculées (calendrier) : « prop:valeur;… », posées via le CSSOM (compatible CSP).
+  $$('[data-css]', root).forEach((el) => { el.dataset.css.split(';').forEach((d) => { const i = d.indexOf(':'); if (i > 0) el.style.setProperty(d.slice(0, i).trim(), d.slice(i + 1).trim()); }); });
   $$('[data-logo]', root).forEach((el) => { const c = clientById(Number(el.dataset.logo)); if (c && c.logo) el.style.backgroundImage = `url("${c.logo}")`; });
 }
 
@@ -154,7 +158,7 @@ function viewSetup() {
 }
 
 // ---------- Écrans de l'application ----------
-const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['configuration', 'Configuration', 'settings']];
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['calendrier', 'Calendrier', 'calendar'], ['configuration', 'Configuration', 'settings']];
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split('/')[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();
@@ -418,6 +422,17 @@ function viewProjets() {
 
 const COMPANY_FIELDS = [['name', 'Raison sociale'], ['legal', 'Forme juridique'], ['siren', 'SIREN'], ['siret', 'SIRET du siège'], ['vat', 'TVA intracommunautaire'], ['naf', 'Code NAF'], ['seat', 'Siège'], ['rcs', 'Greffe (RCS)'], ['capital', 'Capital social'], ['created', 'Date de création'], ['manager', 'Dirigeant'], ['email', 'E-mail']];
 const BILLING_FIELDS = [['delay', 'Délai de paiement'], ['deposit', 'Acompte par défaut'], ['minimum', 'Minimum de facturation'], ['vat_rate', 'Taux de TVA']];
+const CAL_COLORS = [['#8fa98b', 'Sauge'], ['#c7a07a', 'Terre'], ['#d0745b', 'Brique'], ['#7f95b3', 'Ardoise'], ['#a28fc4', 'Lavande'], ['#d9c38f', 'Sable']];
+function calendarModal(c) {
+  modal({ title: c ? `Agenda · ${c.name}` : 'Relier un agenda Google', values: c ? { name: c.name, color: c.color } : { name: 'Agenda', color: CAL_COLORS[(D().calendars || []).length % CAL_COLORS.length][0] },
+    fields: [{ name: 'name', label: 'Nom', wide: true, required: true }, { name: 'color', label: 'Couleur', type: 'select', wide: true, options: CAL_COLORS },
+      { name: 'url', label: c ? 'Nouvelle adresse iCal (laisser vide pour garder l\'actuelle)' : 'Adresse secrète au format iCal', type: 'password', wide: true, placeholder: 'https://calendar.google.com/calendar/ical/…/basic.ics' }],
+    note: 'Google Agenda › ⚙ Paramètres › ton agenda › « Intégrer l\'agenda » › Adresse secrète au format iCal.',
+    submit: c ? 'Enregistrer' : 'Relier',
+    onSubmit: async (v) => { const r = await api('calendar_save', { ...v, id: c?.id }); S.data.calendars = r.calendars; CAL.reset(); render(); toast('Agenda enregistré.'); },
+    onDelete: c && (async () => { const r = await api('calendar_delete', { id: c.id }); S.data.calendars = r.calendars; CAL.reset(); render(); }) });
+}
+
 function viewConfig() {
   const st = D().settings, co = st.company || {}, bi = st.billing || {};
   const fields = (group, defs, values) => defs.map(([k, label]) => `<label class="field"><span>${label}</span><input class="input" name="${group}.${k}" value="${esc(values[k] ?? '')}"></label>`).join('');
@@ -426,10 +441,13 @@ function viewConfig() {
   const notif = (st.notifications || []).map((n, i) => `<div class="pref"><span class="stack"><span class="label-m">${esc(n.name)}</span><span class="caption">${esc(n.detail)}</span></span>
     <button type="button" class="toggle" role="switch" aria-checked="${n.on ? 'true' : 'false'}" aria-label="${esc(n.name)}" data-act="toggle-pref" data-group="notifications" data-id="${i}"></button></div>`).join('');
   return `<form id="config-form">${topbar('Configuration', 'Entreprise, facturation, connexions et notifications', `<button class="btn ghost" type="button" data-act="config-cancel">Annuler</button><button class="btn" type="submit">Enregistrer</button>`)}</form>
-    <div class="settings"><nav class="card subnav" aria-label="Sections">${[['entreprise', 'Entreprise'], ['facturation', 'Facturation'], ['connexions', 'Connexions'], ['notifications', 'Notifications'], ['compte', 'Compte et sécurité']].map(([id, l], i) => `<a href="#/configuration" data-act="scroll" data-id="${id}" class="${i ? '' : 'on'}">${l}</a>`).join('')}</nav>
+    <div class="settings"><nav class="card subnav" aria-label="Sections">${[['entreprise', 'Entreprise'], ['facturation', 'Facturation'], ['agendas', 'Agendas'], ['connexions', 'Connexions'], ['notifications', 'Notifications'], ['compte', 'Compte et sécurité']].map(([id, l], i) => `<a href="#/configuration" data-act="scroll" data-id="${id}" class="${i ? '' : 'on'}">${l}</a>`).join('')}</nav>
     <div class="col grow">
       <section class="card" id="entreprise"><div class="card-head"><h2 class="h-s">Entreprise</h2></div><div class="form-grid">${fields('company', COMPANY_FIELDS, co)}</div></section>
       <section class="card" id="facturation"><div class="card-head"><h2 class="h-s">Facturation</h2></div><div class="form-grid">${fields('billing', BILLING_FIELDS, bi)}</div></section>
+      <section class="card" id="agendas"><div class="card-head"><h2 class="h-s">Agendas Google</h2><button class="aside" type="button" data-act="cal-add">Ajouter un agenda</button></div>
+        ${(D().calendars || []).map((c) => `<div class="list-row"><span class="cal-legend" data-css="--c:${c.color}"></span><button type="button" class="stack" data-act="cal-edit" data-id="${esc(c.id)}"><span class="label-m">${esc(c.name)}</span><span class="caption">Adresse iCal enregistrée (chiffrée)</span></button></div>`).join('') || empty('Aucun agenda relié.')}
+        <p class="note">Dans Google Agenda : ⚙ Paramètres › clique sur l'agenda à gauche › « Intégrer l'agenda » › copie l'« Adresse secrète au format iCal ». Lecture seule, actualisée toutes les 5 minutes. L'adresse est chiffrée sur le serveur et n'est plus jamais affichée.</p></section>
       <div class="row"><section class="card grow" id="connexions"><div class="card-head"><h2 class="h-s">Connexions</h2></div>${conn || empty('Aucune connexion déclarée.')}
           <p class="note">Repères déclaratifs. Seule la lecture de Tiime alimente l'application, via la tâche planifiée de Claude.</p></section>
         <section class="card grow" id="notifications"><div class="card-head"><h2 class="h-s">Notifications</h2></div>${notif || empty('Aucune préférence.')}
@@ -447,13 +465,14 @@ function viewConfig() {
 }
 
 // ---------- Rendu ----------
-const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, configuration: viewConfig };
+const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), configuration: viewConfig };
 function render() {
   const app = $('#app');
   const focusKey = document.activeElement?.dataset?.change;
   app.innerHTML = shell(VIEWS[route()]());
   applyDynamicStyles(app);
   document.title = `${NAV.find((n) => n[0] === route())[1]} — Cété`;
+  if (route() === 'calendrier') CAL.after(app);
   if (S.newTaskCol) $('.knew input[name=title]')?.focus();
   else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
 }
@@ -608,6 +627,8 @@ const ACTIONS = {
   'edit-cred': (id) => credModal(byId('credentials', id), null),
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
+  'cal-add': () => calendarModal(null),
+  'cal-edit': (id) => calendarModal((D().calendars || []).find((c) => c.id === id)),
   'copy-email': async (id, el) => { await navigator.clipboard.writeText(el.dataset.email); toast('Adresse copiée.'); },
   'edit-links': (id) => linksModal(clientById(Number(id))),
   'edit-billing': (id) => billingModal(clientById(Number(id))),
@@ -631,7 +652,7 @@ const ACTIONS = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  const act = ACTIONS[el.dataset.act];
+  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act];
   if (!act) return;
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
@@ -704,6 +725,9 @@ window.ceteSync = async (payload) => { const r = await api('sync', payload); awa
 // La lecture arrive de l'onglet Tiime par window.name (rien ne transite par l'adresse de la page).
 window.ceteSyncFromName = async () => { if (!window.name.startsWith('CETE:')) return { error: 'aucune lecture en attente' }; const p = JSON.parse(window.name.slice(5)); window.name = ''; return window.ceteSync(p); };
 window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null;
+
+const CAL = window.CeteCalendar;
+CAL.init({ S, api, esc, icon, empty, topbar, render, route, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
 
 window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; render(); window.scrollTo(0, 0); } });
 
