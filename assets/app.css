@@ -302,3 +302,8 @@ textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-si
 .contact { align-items: center; padding-left: 0; padding-right: 0; }
 .contact > .stack { flex: 1; align-items: flex-start; text-align: left; gap: 2px; min-width: 0; }
 .contact .caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.side-col { display: flex; flex-direction: column; gap: 24px; width: 420px; flex: none; }
+.side-col .subs { width: auto; }
+.side-col .minis { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
+.side-col .mini .caption { margin-top: -4px; }
+@media (max-width: 1180px) { .side-col { width: 100%; } }

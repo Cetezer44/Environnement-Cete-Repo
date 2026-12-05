@@ -227,6 +227,21 @@ function viewDashboard() {
       <section class="card grow"><div class="card-head"><h2 class="h-s">Tâches en cours</h2><a class="aside" href="#/projets">Ouvrir le kanban</a></div>${tasks.map(taskRow).join('') || empty('Aucune tâche.')}</section></div>`;
 }
 
+// Salaires : virements de la catégorie Tiime « SALAIRES » (Trade Republic compris), par date de virement.
+// Moyenne = total ÷ mois écoulés de l'exercice (le mois en cours ne compte qu'une fois son salaire versé).
+function salariesCard(y) {
+  const list = D().transactions.filter((t) => /^salaires?$/i.test((t.category || '').trim()) && t.amount < 0 && (t.date || '').startsWith(String(y)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const total = -sum(list.map((t) => t.amount));
+  const now = new Date();
+  let months = 12;
+  if (y === now.getFullYear()) { const m = now.getMonth() + 1; months = list.some((t) => Number(t.date.slice(5, 7)) === m) ? m : Math.max(1, m - 1); }
+  const label = (t) => t.label.replace(/^(Tremblais Charles|Charles Tremblais)\s*-\s*/i, '').replace(/\s*-\s*-\s*/g, ' - ');
+  return `<section class="card subs"><div class="card-head"><h2 class="h-s">Salaires</h2><span class="aside">${list.length} virement${list.length > 1 ? 's' : ''}</span></div>
+    <div class="minis"><div class="mini"><span class="overline">Total ${y}</span><b class="num">${eur(total)}</b></div><div class="mini"><span class="overline">Moyenne / mois</span><b class="num">${eur(total / months)}</b><span class="caption">sur ${months} mois</span></div></div>
+    <div class="inv-scroll">${list.map((t) => `<button class="list-row" data-act="edit-tx" data-id="${t.id}"><span class="stack"><span class="label-m">${esc(label(t))}</span><span class="caption">${dShort(t.date, false)}</span></span><span class="amount num">${eur(-t.amount, true)}</span></button>`).join('') || empty('Aucun virement de salaire cette année.')}</div></section>`;
+}
+
 function viewCompta() {
   const k = metrics(), s = k?.s || {};
   const tx = D().transactions.filter((t) => S.txFilter === 'all' || (S.txFilter === 'in') === (t.amount > 0));
@@ -243,8 +258,8 @@ function viewCompta() {
     + `<div class="row">${kpi('Trésorerie', s.treso != null ? eur(s.treso) : '—', s.asOf ? `Solde bancaire au ${dShort(s.asOf.slice(0, 10), false)}` : 'Solde bancaire')}${kpi('À encaisser', s.dueTTC != null ? eur(s.dueTTC) : '—', 'TTC, dû par les clients')}${kpi(`URSSAF ${k?.y || ''}`, s.urssaf != null ? eur(s.urssaf) : '—', s.urssafDetail || 'Prélevé sur l\'exercice')}${kpi('TVA à reverser', s.tvaEst != null ? eur(s.tvaEst) : '—', s.tvaDetail || 'Estimation Tiime')}</div>
     <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><span class="hero-tools"><span class="aside">${tx.length} opération${tx.length > 1 ? 's' : ''}</span><button class="aside" data-act="new-tx">Ajouter</button></span></div>
         <div class="row" data-filters>${filter('all', 'Toutes')}${filter('in', 'Entrantes')}${filter('out', 'Sortantes')}</div>${tx.slice(0, S.limits.tx).map(txRow).join('') || empty('Aucune transaction.')}${more('tx', tx.length, 50)}</section>
-      <section class="card subs"><div class="card-head"><h2 class="h-s">Charges mensuelles</h2><span class="aside">${eur(sum(subs.filter((x) => x.active).map((x) => x.amount)))} / mois</span></div>${subs.map(subRow).join('') || empty('Aucune charge mensuelle.')}
-        <button class="kadd" data-act="new-sub">${icon('plus')}Ajouter une charge</button></section></div>
+      <div class="side-col"><section class="card subs"><div class="card-head"><h2 class="h-s">Charges mensuelles</h2><span class="aside">${eur(sum(subs.filter((x) => x.active).map((x) => x.amount)))} / mois</span></div>${subs.map(subRow).join('') || empty('Aucune charge mensuelle.')}
+        <button class="kadd" data-act="new-sub">${icon('plus')}Ajouter une charge</button></section>${salariesCard(k?.y || new Date().getFullYear())}</div></div>
     <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Factures en attente</h2><span class="aside">${s.unpaidHT != null ? eur(s.unpaidHT) : eur(sum(pend.map((i) => i.amount_ht)))} HT</span></div>${pend.slice(0, S.limits.pend).map((i) => invoiceRow(i, true, true)).join('') || empty('Aucune facture en attente.')}${more('pend', pend.length, 100)}</section>
       <section class="card grow"><div class="card-head"><h2 class="h-s">Factures à envoyer</h2><span class="aside">${eur(sum(send.map((i) => i.amount_ht)))} HT</span></div>${send.map((i) => invoiceRow(i)).join('') || empty('Rien à envoyer.')}</section></div>
     <section class="card"><div class="card-head"><h2 class="h-s">Optimisations par ordre de priorité</h2><button class="aside" data-act="new-opt">${D().optimisations.length} actions · ajouter</button></div>${D().optimisations.map((o, i) => optRow(o, i + 1)).join('') || empty('Aucune action.')}</section>`;
