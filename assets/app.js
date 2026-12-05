@@ -509,7 +509,9 @@ function modal({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, o
     return `<input class="input" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''} placeholder="${esc(f.placeholder || '')}">`;
   };
   root.innerHTML = `<div class="modal-back"><form class="card modal" role="dialog" aria-modal="true" aria-label="${esc(title)}" novalidate><h2 class="h-m">${esc(title)}</h2>
-    <div class="form-grid">${fields.map((f) => `<label class="field ${f.wide ? 'wide' : ''}"><span>${esc(f.label)}</span>${control(f)}</label>`).join('')}</div>
+    <div class="form-grid">${fields.map((f) => f.type === 'checkbox'
+      ? `<label class="checkline ${f.wide ? 'wide' : ''}"><input type="checkbox" name="${f.name}" ${[true, 'on', 1].includes(values[f.name] ?? f.value) ? 'checked' : ''}><span>${esc(f.label)}</span></label>`
+      : `<label class="field ${f.wide ? 'wide' : ''}"><span>${esc(f.label)}</span>${control(f)}</label>`).join('')}</div>
     ${note ? `<p class="caption">${esc(note)}</p>` : ''}<p class="error" role="alert"></p>
     <div class="acts">${onDelete ? '<button type="button" class="btn danger small left" data-del>Supprimer</button>' : ''}<button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" type="submit">${esc(submit)}</button></div></form></div>`;
   const form = $('form', root), close = () => { root.innerHTML = ''; };

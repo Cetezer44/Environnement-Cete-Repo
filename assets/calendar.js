@@ -201,7 +201,9 @@ window.CeteCalendar = (() => {
       ${e.location ? `<p class="caption">${icon('globe')} <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}" target="_blank" rel="noopener noreferrer">${esc(e.location)}</a></p>` : ''}
       ${e.description ? `<p class="cal-desc">${desc}</p>` : ''}
       <p class="caption">${esc(c.name)}</p>
-      ${e.meet ? `<p class="caption"><a href="${esc(e.meet)}" target="_blank" rel="noopener noreferrer">Rejoindre la visio Google Meet</a></p>` : ''}
+      ${e.meet ? `<p><a class="btn secondary small" href="${esc(e.meet)}" target="_blank" rel="noopener noreferrer">Rejoindre la visio Google Meet</a></p>` : ''}
+      ${e.organizer ? `<p class="caption">Organisé par ${esc(e.organizer)}</p>` : ''}
+      ${(e.attendees || []).length ? `<div class="cal-guests"><span class="overline">${e.attendees.length} participant${e.attendees.length > 1 ? 's' : ''}</span>${e.attendees.map((a) => { const [t, c] = { accepted: ['Accepté', 'ok'], declined: ['Refusé', 'no'], tentative: ['Peut-être', ''] }[a.status] || ['En attente', 'wait']; return `<span class="cal-guest"><span>${esc(a.name || a.email)}${a.self ? ' (toi)' : ''}${a.organizer ? ' · organisateur' : ''}</span><span class="badge ${c}">${t}</span></span>`; }).join('')}</div>` : ''}
       <div class="acts">${e.editable ? '<button type="button" class="btn secondary left" data-edit>Modifier</button>' : ''}<button type="button" class="btn ghost" data-close>Fermer</button><a class="btn" href="${esc(e.url || dayUrl(e.start.slice(0, 10)))}" target="_blank" rel="noopener noreferrer">Ouvrir dans Google Agenda</a></div></div></div>`;
     ctx.applyDynamicStyles(root);
     const close = () => { root.innerHTML = ''; };
@@ -219,12 +221,13 @@ window.CeteCalendar = (() => {
     if (!cals.length) return;
     let v;
     if (e) {
-      v = { title: e.title, gcal: e.gcal, allDay: e.allDay, location: e.location, description: e.description,
+      v = { title: e.title, gcal: e.gcal, allDay: e.allDay, location: e.location, description: e.description, notify: true,
+        attendees: (e.attendees || []).filter((a) => !a.self).map((a) => a.email).join(', '),
         sd: e.start.slice(0, 10), st: e.allDay ? '09:00' : e.start.slice(11, 16), ed: e.allDay ? add(e.end, -1) : e.end.slice(0, 10), et: e.allDay ? '10:00' : e.end.slice(11, 16) };
     } else {
       const day = slot?.day || (st.date || ctx.isoToday());
       const m = slot?.minute ?? Math.min(23 * 60, (new Date().getHours() + 1) * 60);
-      v = { title: '', gcal: (cals.find((c) => c.primary) || cals[0]).id, allDay: false, location: '', description: '', sd: day, st: toTime(m), ed: m + 60 >= 1440 ? add(day, 1) : day, et: toTime((m + 60) % 1440) };
+      v = { title: '', gcal: (cals.find((c) => c.primary) || cals[0]).id, allDay: false, location: '', description: '', attendees: '', meet: false, notify: true, sd: day, st: toTime(m), ed: m + 60 >= 1440 ? add(day, 1) : day, et: toTime((m + 60) % 1440) };
     }
     ctx.modal({ title: e ? 'Modifier l\'événement' : 'Nouvel événement', values: v, submit: e ? 'Enregistrer' : 'Créer',
       fields: [{ name: 'title', label: 'Titre', wide: true, required: true, placeholder: 'Rendez-vous, point client…' },
@@ -232,17 +235,25 @@ window.CeteCalendar = (() => {
         { name: 'sd', label: 'Début', type: 'date', required: true }, { name: 'st', label: 'Heure', type: 'time', step: 300 },
         { name: 'ed', label: 'Fin', type: 'date', required: true }, { name: 'et', label: 'Heure', type: 'time', step: 300 },
         { name: 'allDay', label: 'Journée entière', type: 'checkbox', wide: true },
+        { name: 'attendees', label: 'Invités (e-mails séparés par des virgules)', wide: true, placeholder: 'prenom@client.fr, …' },
+        ...(e?.meet ? [] : [{ name: 'meet', label: 'Ajouter une visio Google Meet', type: 'checkbox' }]),
+        { name: 'notify', label: e ? 'Prévenir les invités par e-mail' : 'Envoyer les invitations par e-mail', type: 'checkbox' },
         { name: 'location', label: 'Lieu', wide: true }, { name: 'description', label: 'Description', type: 'textarea', rows: 3, wide: true }],
-      note: e?.recurring ? 'Événement récurrent : seule cette occurrence est modifiée.' : '',
+      note: [e?.meet ? `Visio Google Meet : ${e.meet}` : '', e?.recurring ? 'Événement récurrent : seule cette occurrence est modifiée.' : ''].filter(Boolean).join(' · '),
       onSubmit: async (f) => {
         const allDay = f.allDay === 'on';
         const body = { gid: e?.gid, fromCal: e?.gcal, gcal: f.gcal, title: f.title, location: f.location, description: f.description, allDay,
+          attendees: f.attendees, prevAttendees: e?.attendees || [], meet: f.meet === 'on', notify: f.notify === 'on',
           start: allDay ? f.sd : `${f.sd}T${f.st}`, end: allDay ? add(f.ed, 1) : `${f.ed}T${f.et}` };
         if (body.end <= body.start && !(allDay && body.end > body.start)) throw new Error('La fin doit être après le début.');
-        await ctx.api('event_save', body);
-        await refreshNow(e ? 'Événement modifié.' : 'Événement créé.');
+        const r = await ctx.api('event_save', body);
+        await refreshNow(`${e ? 'Événement modifié' : 'Événement créé'}${r.notified ? (e ? ', invités prévenus' : ', invitations envoyées') : ''}${body.meet && r.meet ? ', visio Meet ajoutée' : ''}.`);
       },
-      onDelete: e && (async () => { await ctx.api('event_delete', { gcal: e.gcal, gid: e.gid }); await refreshNow('Événement supprimé.'); }) });
+      onDelete: e && (async () => {
+        const guests = (e.attendees || []).some((a) => !a.self);
+        await ctx.api('event_delete', { gcal: e.gcal, gid: e.gid, notify: guests });
+        await refreshNow(guests ? 'Événement supprimé, invités prévenus.' : 'Événement supprimé.');
+      }) });
   }
   async function refreshNow(msg) { st.cache = {}; await load(); if (msg) ctx.toast(msg); }
 
@@ -279,7 +290,8 @@ window.CeteCalendar = (() => {
         if (resize) { end = shift(ev.end, dMin, 0); if (end <= start) end = shift(start, 15, 0); }
         else { start = shift(ev.start, dMin, dDay); end = shift(ev.end, dMin, dDay); }
         Object.assign(ev, { start, end }); ctx.render();
-        try { await ctx.api('event_save', { gid: ev.gid, gcal: ev.gcal, allDay: false, start, end, moveOnly: 1 }); await refreshNow(); }
+        const guests = (ev.attendees || []).some((a) => !a.self);
+        try { await ctx.api('event_save', { gid: ev.gid, gcal: ev.gcal, allDay: false, start, end, moveOnly: 1, notify: guests }); await refreshNow(guests ? 'Horaire modifié, invités prévenus.' : ''); }
         catch (err) { ctx.toast(err.message, true); await refreshNow(); }
       };
       window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);

@@ -383,3 +383,10 @@ textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-si
 .cal-ev.drag { cursor: grab; touch-action: none; }
 .cal-ev.dragging { cursor: grabbing; opacity: .85; z-index: 5; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .cal-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
+.cal-guests { display: grid; gap: 6px; }
+.cal-guest { display: flex; justify-content: space-between; align-items: center; gap: 12px; font: 400 13px/18px var(--font); }
+.cal-guest .badge.ok { background: var(--info-soft); color: var(--info-light); }
+.cal-guest .badge.no { background: rgba(208, 116, 91, .25); color: #e3a08d; }
+.cal-guest .badge.wait { color: var(--text-tertiary); }
+.checkline { display: flex; align-items: center; gap: 10px; min-height: 36px; font: 400 13px/18px var(--font); color: var(--text-primary); cursor: pointer; }
+.checkline input { width: 18px; height: 18px; margin: 0; accent-color: var(--bg-inverse); flex: none; }

@@ -223,6 +223,10 @@ function g_events(string $from, string $to): array
                         'location' => mb_substr((string)($e['location'] ?? ''), 0, 300),
                         'description' => mb_substr(trim(strip_tags(str_ireplace(['<br>', '<br/>', '<br />'], "\n", (string)($e['description'] ?? '')))), 0, 2000),
                         'url' => (string)($e['htmlLink'] ?? ''), 'meet' => (string)($e['hangoutLink'] ?? ''),
+                        'organizer' => !empty($e['organizer']['self']) ? '' : (string)($e['organizer']['displayName'] ?? $e['organizer']['email'] ?? ''),
+                        'attendees' => array_values(array_map(fn($a) => ['email' => (string)($a['email'] ?? ''), 'name' => (string)($a['displayName'] ?? ''),
+                            'status' => (string)($a['responseStatus'] ?? 'needsAction'), 'self' => !empty($a['self']), 'organizer' => !empty($a['organizer'])],
+                            array_filter($e['attendees'] ?? [], fn($a) => empty($a['resource'])))),
                     ];
                 }
                 $page = $r['nextPageToken'] ?? null;
@@ -257,21 +261,38 @@ function g_event_save(array $in): array
         $body['summary'] = mb_substr(trim((string)($in['title'] ?? '')), 0, 300) ?: '(Sans titre)';
         $body['location'] = mb_substr(trim((string)($in['location'] ?? '')), 0, 300);
         $body['description'] = mb_substr(trim((string)($in['description'] ?? '')), 0, 8000);
+        if (isset($in['attendees'])) {
+            $emails = [];
+            foreach (preg_split('/[\s,;]+/', strtolower((string)$in['attendees']), -1, PREG_SPLIT_NO_EMPTY) as $m) {
+                if (!filter_var($m, FILTER_VALIDATE_EMAIL)) api_error(422, "Adresse d'invité invalide : $m");
+                $emails[$m] = true;
+            }
+            if (count($emails) > 50) api_error(422, '50 invités maximum.');
+            // On garde les réponses déjà données par les invités existants.
+            $prev = [];
+            foreach ((array)($in['prevAttendees'] ?? []) as $a) if (is_array($a) && !empty($a['email'])) $prev[strtolower($a['email'])] = $a;
+            $body['attendees'] = array_map(fn($m) => array_filter(['email' => $m, 'responseStatus' => $prev[$m]['status'] ?? null]), array_keys($emails));
+        }
+        if (!empty($in['meet'])) {
+            $body['conferenceData'] = ['createRequest' => ['requestId' => bin2hex(random_bytes(8)), 'conferenceSolutionKey' => ['type' => 'hangoutsMeet']]];
+        }
     }
+    // Invitations / mises à jour par e-mail : envoyées par Google seulement si demandé.
+    $notify = !empty($in['notify']) ? 'all' : 'none';
     $gid = (string)($in['gid'] ?? '');
     if ($gid === '') { $body['start'] = array_filter($body['start']); $body['end'] = array_filter($body['end']); } // création : pas de champs vides
     $from = (string)($in['fromCal'] ?? $calId);
     if ($gid !== '' && $from !== $calId) { // changement d'agenda : déplacer d'abord
         g_api('POST', '/calendars/' . rawurlencode($from) . '/events/' . rawurlencode($gid) . '/move?destination=' . rawurlencode($calId));
     }
-    $path = '/calendars/' . rawurlencode($calId) . '/events' . ($gid !== '' ? '/' . rawurlencode($gid) : '');
+    $path = '/calendars/' . rawurlencode($calId) . '/events' . ($gid !== '' ? '/' . rawurlencode($gid) : '') . '?conferenceDataVersion=1&sendUpdates=' . $notify;
     $e = g_api($gid !== '' ? 'PATCH' : 'POST', $path, $body);
-    return ['ok' => true, 'gid' => $e['id'] ?? $gid];
+    return ['ok' => true, 'gid' => $e['id'] ?? $gid, 'meet' => (string)($e['hangoutLink'] ?? ''), 'notified' => $notify === 'all' && !empty($e['attendees'])];
 }
 
 function g_event_delete(array $in): array
 {
-    g_api('DELETE', '/calendars/' . rawurlencode((string)($in['gcal'] ?? '')) . '/events/' . rawurlencode((string)($in['gid'] ?? '')));
+    g_api('DELETE', '/calendars/' . rawurlencode((string)($in['gcal'] ?? '')) . '/events/' . rawurlencode((string)($in['gid'] ?? '')) . '?sendUpdates=' . (!empty($in['notify']) ? 'all' : 'none'));
     return ['ok' => true];
 }
 
@@ -284,6 +305,7 @@ function g_mock(string $file, string $method, string $url, ?array $json): array
     if (str_contains($url, 'userinfo')) return [200, ['email' => 'test@gmail.com']];
     if (str_contains($url, 'calendarList')) return [200, ['items' => [['id' => 'primary@test', 'summary' => 'Charles', 'backgroundColor' => '#7f95b3', 'primary' => true, 'accessRole' => 'owner'], ['id' => 'fr.french#holiday', 'summary' => 'Jours fériés', 'backgroundColor' => '#d9c38f', 'accessRole' => 'reader', 'selected' => true]]]];
     if (!preg_match('#/calendars/([^/]+)/events(?:/([^/?]+))?(/move)?#', $url, $m)) return [404, []];
+    if (isset($json['conferenceData'])) { $json['hangoutLink'] = 'https://meet.google.com/abc-defg-hij'; unset($json['conferenceData']); }
     $cal = rawurldecode($m[1]); $id = isset($m[2]) ? rawurldecode($m[2]) : '';
     if ($method === 'GET') return [200, ['items' => array_values(array_filter($db['events'], fn($e) => $e['cal'] === $cal))]];
     if ($method === 'POST' && !$id) { $e = $json + ['id' => bin2hex(random_bytes(4)), 'cal' => $cal, 'organizer' => ['self' => true]]; $db['events'][$e['id']] = $e; $save(); return [200, $e]; }
