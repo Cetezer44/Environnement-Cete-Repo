@@ -390,3 +390,7 @@ textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-si
 .cal-guest .badge.wait { color: var(--text-tertiary); }
 .checkline { display: flex; align-items: center; gap: 10px; min-height: 36px; font: 400 13px/18px var(--font); color: var(--text-primary); cursor: pointer; }
 .checkline input { width: 18px; height: 18px; margin: 0; accent-color: var(--bg-inverse); flex: none; }
+.cal-col { touch-action: pan-y; }
+.cal-select { position: absolute; left: 2px; right: 2px; z-index: 4; border-radius: 6px; padding: 4px 6px; pointer-events: none;
+  background: rgba(242, 238, 232, .14); border: 1px solid rgba(242, 238, 232, .45); font: 500 11px/14px var(--font); color: var(--text-primary); }
+body.cal-selecting, body.cal-selecting * { cursor: ns-resize !important; user-select: none; }

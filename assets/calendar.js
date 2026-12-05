@@ -227,7 +227,8 @@ window.CeteCalendar = (() => {
     } else {
       const day = slot?.day || (st.date || ctx.isoToday());
       const m = slot?.minute ?? Math.min(23 * 60, (new Date().getHours() + 1) * 60);
-      v = { title: '', gcal: (cals.find((c) => c.primary) || cals[0]).id, allDay: false, location: '', description: '', attendees: '', meet: false, notify: true, sd: day, st: toTime(m), ed: m + 60 >= 1440 ? add(day, 1) : day, et: toTime((m + 60) % 1440) };
+      const em = slot?.endMinute ?? m + 60;
+      v = { title: '', gcal: (cals.find((c) => c.primary) || cals[0]).id, allDay: false, location: '', description: '', attendees: '', meet: false, notify: true, sd: day, st: toTime(m), ed: em >= 1440 ? add(day, 1) : day, et: toTime(em % 1440) };
     }
     ctx.modal({ title: e ? 'Modifier l\'événement' : 'Nouvel événement', values: v, submit: e ? 'Enregistrer' : 'Créer',
       fields: [{ name: 'title', label: 'Titre', wide: true, required: true, placeholder: 'Rendez-vous, point client…' },
@@ -257,12 +258,46 @@ window.CeteCalendar = (() => {
   }
   async function refreshNow(msg) { st.cache = {}; await load(); if (msg) ctx.toast(msg); }
 
+  // Cliquer-glisser sur une zone vide : sélectionne un créneau (au quart d'heure) puis ouvre « Nouvel événement ».
+  function selectSlot(pe, col) {
+    const top = col.getBoundingClientRect().top;
+    const at = (y) => Math.max(0, Math.min(1440, Math.round((y - top) / H * 4) * 15));
+    const a = Math.min(1425, Math.floor((pe.clientY - top) / H * 4) * 15);
+    let b = a + 15, moved = false;
+    const ghost = document.createElement('div');
+    ghost.className = 'cal-select';
+    const paint = () => { const s0 = Math.min(a, b), s1 = Math.max(a, b);
+      ghost.style.top = s0 / 60 * H + 'px'; ghost.style.height = (s1 - s0) / 60 * H + 'px'; const lab = (m) => `${Math.floor(m / 60) % 24} h${m % 60 ? ' ' + pad(m % 60) : ''}`; ghost.textContent = `${lab(s0)} – ${lab(s1)}`; };
+    const onMove = (me) => {
+      if (!moved && Math.abs(me.clientY - pe.clientY) < 6) return;
+      if (!moved) { moved = true; col.appendChild(ghost); document.body.classList.add('cal-selecting'); }
+      const m = at(me.clientY);
+      b = m === a ? a + 15 : (m > a ? Math.max(m, a + 15) : m);
+      paint();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
+      document.body.classList.remove('cal-selecting');
+      if (!moved) return; // simple clic : rien (double-clic = créneau d'une heure)
+      suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
+      const s0 = Math.min(a, b), s1 = Math.max(a, b);
+      eventModal(null, { day: col.dataset.day, minute: s0, endMinute: s1 });
+      const mr = document.getElementById('modal-root');
+      const obs = new MutationObserver(() => { if (!mr.querySelector('.modal')) { ghost.remove(); obs.disconnect(); } }); obs.observe(mr, { childList: true });
+    };
+    window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+    pe.preventDefault();
+  }
+
   // Glisser pour déplacer (au quart d'heure, d'un jour à l'autre) ; poignée du bas pour changer la fin.
   let suppressClick = false;
   function dragSetup(sc) {
     sc.addEventListener('pointerdown', (pe) => {
+      if (pe.button !== 0) return;
+      const col = pe.target.closest('.cal-col');
+      if (col && !pe.target.closest('.cal-ev') && writable().length) { selectSlot(pe, col); return; }
       const el = pe.target.closest('.cal-ev.drag');
-      if (!el || pe.button !== 0) return;
+      if (!el) return;
       const ev = (events() || []).find((x) => x.id === el.dataset.id);
       if (!ev) return;
       const resize = pe.target.classList.contains('cal-resize');
