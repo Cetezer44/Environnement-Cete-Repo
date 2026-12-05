@@ -149,6 +149,12 @@ function fail(int $code, string $message): never
     out(['error' => $message], $code);
 }
 
+/** Erreur métier levée par les modules (agendas) : rattrapable, convertie en réponse JSON par le routeur. */
+function api_error(int $code, string $message): never
+{
+    throw new RuntimeException($message, $code);
+}
+
 function body(): array
 {
     $raw = file_get_contents('php://input') ?: '';

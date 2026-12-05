@@ -59,7 +59,10 @@ window.CeteCalendar = (() => {
     if (ctx.route() === 'calendrier') ctx.render();
   }
   const events = () => { const [a, b] = range(); return st.cache[`${a}_${b}`]; };
-  const calOf = (e) => (ctx.D().calendars || []).find((c) => c.id === e.cal) || { name: '', color: '#8fa98b' };
+  const gcals = () => (ctx.D().google?.connected ? ctx.D().google.calendars : []) || [];
+  const allCals = () => [...gcals().filter((c) => c.on).map((c) => ({ ...c, id: 'g:' + c.id })), ...(ctx.D().calendars || [])];
+  const writable = () => gcals().filter((c) => c.writable);
+  const calOf = (e) => allCals().find((c) => c.id === e.cal) || { name: '', color: '#8fa98b' };
   const color = (e) => calOf(e).color;
 
   // Lien de création dans Google Agenda, créneau d'une heure prérempli.
@@ -105,9 +108,9 @@ window.CeteCalendar = (() => {
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const cols = perDay.map(({ day, timed }) => `<div class="cal-col ${day === today ? 'today' : ''}" data-day="${day}">
-      ${timed.map(({ e, col, n }) => `<button class="cal-ev ${e._e - e._s < 45 ? 'short' : ''}" data-act="cal-event" data-id="${esc(e.id)}"
+      ${timed.map(({ e, col, n }) => `<button class="cal-ev ${e._e - e._s < 45 ? 'short' : ''} ${e.editable && e.start.slice(0, 10) === e.end.slice(0, 10) ? 'drag' : ''}" data-act="cal-event" data-id="${esc(e.id)}"
           data-css="top:${e._s / 60 * H}px;height:${Math.max(e._e - e._s, 20) / 60 * H - 2}px;left:calc(${col / n * 100}% + 2px);width:calc(${100 / n}% - 4px);--c:${color(e)}">
-          <b>${esc(e.title)}</b><span>${e.start.slice(0, 10) === day ? hhmm(e.start) : ''}${e.start.slice(0, 10) === day && e.end.slice(0, 10) === day ? ' – ' + hhmm(e.end) : ''}${e.location ? ' · ' + esc(e.location) : ''}</span></button>`).join('')}
+          <b>${esc(e.title)}</b><span>${e.start.slice(0, 10) === day ? hhmm(e.start) : ''}${e.start.slice(0, 10) === day && e.end.slice(0, 10) === day ? ' – ' + hhmm(e.end) : ''}${e.location ? ' · ' + esc(e.location) : ''}</span>${e.editable && e.start.slice(0, 10) === e.end.slice(0, 10) ? '<i class="cal-resize" aria-hidden="true"></i>' : ''}</button>`).join('')}
       ${day === today ? `<i class="cal-now" data-css="top:${nowMin / 60 * H}px"></i>` : ''}</div>`).join('');
     return `<div class="cal-time" data-cols="${days.length}">
       <div class="cal-head"><span class="cal-gutter"></span>${head}</div>${allRow}
@@ -141,11 +144,11 @@ window.CeteCalendar = (() => {
   function view() {
     const { esc, icon, topbar } = ctx;
     st.date = st.date || ctx.isoToday();
-    const cals = ctx.D().calendars || [];
-    const create = `<a class="btn" href="${createUrl()}" target="_blank" rel="noopener noreferrer">Nouvel événement</a>`;
-    if (!cals.length) {
+    const cals = allCals();
+    const create = writable().length ? `<button class="btn" data-act="cal-new">Nouvel événement</button>` : `<a class="btn" href="${createUrl()}" target="_blank" rel="noopener noreferrer">Nouvel événement</a>`;
+    if (!cals.length && !ctx.D().google?.connected) {
       return topbar('Calendrier', 'Synchronisé avec Google Agenda', '') + `<section class="card cal-empty"><h2 class="h-s">Connecte ton Google Agenda</h2>
-        <p class="caption">Dans Google Agenda : ⚙ Paramètres › ton agenda (à gauche) › « Intégrer l'agenda » › copie l'<b>Adresse secrète au format iCal</b>. Colle-la ensuite dans Configuration › Agendas. Tu peux ajouter plusieurs agendas.</p>
+        <p class="caption">Configuration › Agendas › « Connecter Google Agenda » : tes agendas s'affichent ici et tu peux créer, modifier, déplacer ou supprimer des événements.</p>
         <button class="btn" data-act="cal-setup">Ajouter un agenda</button></section>`;
     }
     const evs = events();
@@ -175,8 +178,11 @@ window.CeteCalendar = (() => {
       const col = e.target.closest('.cal-col');
       if (!col || e.target.closest('.cal-ev')) return;
       const y = e.clientY - col.getBoundingClientRect().top;
-      window.open(createUrl(col.dataset.day, Math.floor(y / H * 2) * 30), '_blank', 'noopener');
+      const m = Math.floor(y / H * 4) * 15;
+      if (writable().length) eventModal(null, { day: col.dataset.day, minute: m });
+      else window.open(createUrl(col.dataset.day, m), '_blank', 'noopener');
     });
+    dragSetup(sc);
   }
 
   function detail(id) {
@@ -195,14 +201,92 @@ window.CeteCalendar = (() => {
       ${e.location ? `<p class="caption">${icon('globe')} <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}" target="_blank" rel="noopener noreferrer">${esc(e.location)}</a></p>` : ''}
       ${e.description ? `<p class="cal-desc">${desc}</p>` : ''}
       <p class="caption">${esc(c.name)}</p>
-      <div class="acts"><button type="button" class="btn ghost" data-close>Fermer</button><a class="btn" href="${esc(e.url || dayUrl(e.start.slice(0, 10)))}" target="_blank" rel="noopener noreferrer">Ouvrir dans Google Agenda</a></div></div></div>`;
+      ${e.meet ? `<p class="caption"><a href="${esc(e.meet)}" target="_blank" rel="noopener noreferrer">Rejoindre la visio Google Meet</a></p>` : ''}
+      <div class="acts">${e.editable ? '<button type="button" class="btn secondary left" data-edit>Modifier</button>' : ''}<button type="button" class="btn ghost" data-close>Fermer</button><a class="btn" href="${esc(e.url || dayUrl(e.start.slice(0, 10)))}" target="_blank" rel="noopener noreferrer">Ouvrir dans Google Agenda</a></div></div></div>`;
     ctx.applyDynamicStyles(root);
     const close = () => { root.innerHTML = ''; };
     root.querySelector('[data-close]').onclick = close;
+    const ed = root.querySelector('[data-edit]'); if (ed) ed.onclick = () => { close(); eventModal(e); };
     root.querySelector('.modal-back').addEventListener('mousedown', (ev) => { if (ev.target.classList.contains('modal-back')) close(); });
     root.querySelector('.modal').addEventListener('keydown', (ev) => { if (ev.key === 'Escape') close(); });
     root.querySelector('[data-close]').focus();
   }
+  // ---------- Création / modification (Google Agenda) ----------
+  const pad = (n) => String(n).padStart(2, '0');
+  const toTime = (m) => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+  function eventModal(e, slot) {
+    const cals = writable();
+    if (!cals.length) return;
+    let v;
+    if (e) {
+      v = { title: e.title, gcal: e.gcal, allDay: e.allDay, location: e.location, description: e.description,
+        sd: e.start.slice(0, 10), st: e.allDay ? '09:00' : e.start.slice(11, 16), ed: e.allDay ? add(e.end, -1) : e.end.slice(0, 10), et: e.allDay ? '10:00' : e.end.slice(11, 16) };
+    } else {
+      const day = slot?.day || (st.date || ctx.isoToday());
+      const m = slot?.minute ?? Math.min(23 * 60, (new Date().getHours() + 1) * 60);
+      v = { title: '', gcal: (cals.find((c) => c.primary) || cals[0]).id, allDay: false, location: '', description: '', sd: day, st: toTime(m), ed: m + 60 >= 1440 ? add(day, 1) : day, et: toTime((m + 60) % 1440) };
+    }
+    ctx.modal({ title: e ? 'Modifier l\'événement' : 'Nouvel événement', values: v, submit: e ? 'Enregistrer' : 'Créer',
+      fields: [{ name: 'title', label: 'Titre', wide: true, required: true, placeholder: 'Rendez-vous, point client…' },
+        { name: 'gcal', label: 'Agenda', type: 'select', wide: true, options: cals.map((c) => [c.id, c.name]) },
+        { name: 'sd', label: 'Début', type: 'date', required: true }, { name: 'st', label: 'Heure', type: 'time', step: 300 },
+        { name: 'ed', label: 'Fin', type: 'date', required: true }, { name: 'et', label: 'Heure', type: 'time', step: 300 },
+        { name: 'allDay', label: 'Journée entière', type: 'checkbox', wide: true },
+        { name: 'location', label: 'Lieu', wide: true }, { name: 'description', label: 'Description', type: 'textarea', rows: 3, wide: true }],
+      note: e?.recurring ? 'Événement récurrent : seule cette occurrence est modifiée.' : '',
+      onSubmit: async (f) => {
+        const allDay = f.allDay === 'on';
+        const body = { gid: e?.gid, fromCal: e?.gcal, gcal: f.gcal, title: f.title, location: f.location, description: f.description, allDay,
+          start: allDay ? f.sd : `${f.sd}T${f.st}`, end: allDay ? add(f.ed, 1) : `${f.ed}T${f.et}` };
+        if (body.end <= body.start && !(allDay && body.end > body.start)) throw new Error('La fin doit être après le début.');
+        await ctx.api('event_save', body);
+        await refreshNow(e ? 'Événement modifié.' : 'Événement créé.');
+      },
+      onDelete: e && (async () => { await ctx.api('event_delete', { gcal: e.gcal, gid: e.gid }); await refreshNow('Événement supprimé.'); }) });
+  }
+  async function refreshNow(msg) { st.cache = {}; await load(); if (msg) ctx.toast(msg); }
+
+  // Glisser pour déplacer (au quart d'heure, d'un jour à l'autre) ; poignée du bas pour changer la fin.
+  let suppressClick = false;
+  function dragSetup(sc) {
+    sc.addEventListener('pointerdown', (pe) => {
+      const el = pe.target.closest('.cal-ev.drag');
+      if (!el || pe.button !== 0) return;
+      const ev = (events() || []).find((x) => x.id === el.dataset.id);
+      if (!ev) return;
+      const resize = pe.target.classList.contains('cal-resize');
+      const cols = [...sc.querySelectorAll('.cal-col')];
+      const x0 = pe.clientX, y0 = pe.clientY;
+      const top0 = el.offsetTop, h0 = el.offsetHeight;
+      let moved = false, dMin = 0, dDay = 0;
+      const onMove = (me) => {
+        const dy = me.clientY - y0;
+        if (!moved && Math.abs(dy) < 4 && Math.abs(me.clientX - x0) < 4) return;
+        if (!moved) { moved = true; el.classList.add('dragging'); el.setPointerCapture(pe.pointerId); }
+        dMin = Math.round(dy / H * 4) * 15;
+        if (resize) { el.style.height = Math.max(H / 4, h0 + dMin / 60 * H) + 'px'; return; }
+        el.style.top = (top0 + dMin / 60 * H) + 'px';
+        const ci = cols.findIndex((c) => { const r = c.getBoundingClientRect(); return me.clientX >= r.left && me.clientX < r.right; });
+        const c0 = cols.indexOf(el.parentElement);
+        if (ci >= 0) { dDay = ci - c0; el.style.transform = `translateX(${cols[ci].getBoundingClientRect().left - cols[c0].getBoundingClientRect().left}px)`; }
+      };
+      const onUp = async () => {
+        window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp);
+        if (moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); } // le clic qui suit un glisser n'ouvre pas le détail
+        if (!moved || (!dMin && !dDay)) { if (moved) ctx.render(); return; }
+        const shift = (t, dm, dd) => { const m = mins(t) + dm; const day = add(t.slice(0, 10), dd + Math.floor(m / 1440)); return `${day}T${toTime(((m % 1440) + 1440) % 1440)}`; };
+        let start = ev.start, end = ev.end;
+        if (resize) { end = shift(ev.end, dMin, 0); if (end <= start) end = shift(start, 15, 0); }
+        else { start = shift(ev.start, dMin, dDay); end = shift(ev.end, dMin, dDay); }
+        Object.assign(ev, { start, end }); ctx.render();
+        try { await ctx.api('event_save', { gid: ev.gid, gcal: ev.gcal, allDay: false, start, end, moveOnly: 1 }); await refreshNow(); }
+        catch (err) { ctx.toast(err.message, true); await refreshNow(); }
+      };
+      window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+    });
+    sc.addEventListener('click', (ce) => { if (suppressClick) { ce.stopPropagation(); ce.preventDefault(); } }, true);
+  }
+
   const longDay = (s) => { const d = d0(s); return `${['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'][d.getDay()]} ${d.getDate()} ${ctx.MONTHS[d.getMonth()]}`; };
 
   function move(dir) {
@@ -224,6 +308,7 @@ window.CeteCalendar = (() => {
     'cal-goto': (id) => { st.date = id; if (st.view === 'month') st.view = 'day'; ctx.render(); },
     'cal-refresh': async () => { st.cache = {}; await load(true); ctx.toast('Agenda actualisé.'); },
     'cal-event': (id) => detail(id),
+    'cal-new': () => eventModal(null, { day: st.date || ctx.isoToday(), minute: undefined }),
     'cal-setup': () => { location.hash = '#/configuration'; setTimeout(() => document.getElementById('agendas')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); },
   };
 
@@ -233,6 +318,7 @@ window.CeteCalendar = (() => {
     const k = e.key.toLowerCase();
     if (k === 'arrowleft') move(-1); else if (k === 'arrowright') move(1); else if (k === 't') actions['cal-today']();
     else if (k in { j: 1, 3: 1, s: 1, m: 1 }) actions['cal-view']({ j: 'day', 3: '3days', s: 'week', m: 'month' }[k]);
+    else if (k === 'n' && writable().length) { e.preventDefault(); actions['cal-new'](); }
   });
 
   return { init: (c) => { ctx = c; }, view, after, actions, reset: () => { st.cache = {}; } };

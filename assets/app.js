@@ -159,7 +159,7 @@ function viewSetup() {
 
 // ---------- Écrans de l'application ----------
 const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['calendrier', 'Calendrier', 'calendar'], ['configuration', 'Configuration', 'settings']];
-const route = () => { const r = location.hash.replace(/^#\/?/, '').split('/')[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
+const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();
   const u = S.user;
@@ -422,6 +422,40 @@ function viewProjets() {
 
 const COMPANY_FIELDS = [['name', 'Raison sociale'], ['legal', 'Forme juridique'], ['siren', 'SIREN'], ['siret', 'SIRET du siège'], ['vat', 'TVA intracommunautaire'], ['naf', 'Code NAF'], ['seat', 'Siège'], ['rcs', 'Greffe (RCS)'], ['capital', 'Capital social'], ['created', 'Date de création'], ['manager', 'Dirigeant'], ['email', 'E-mail']];
 const BILLING_FIELDS = [['delay', 'Délai de paiement'], ['deposit', 'Acompte par défaut'], ['minimum', 'Minimum de facturation'], ['vat_rate', 'Taux de TVA']];
+// Google Agenda (API, lecture et écriture) : client OAuth, connexion, choix des agendas affichés.
+function googleSection() {
+  const g = D().google || {};
+  let body;
+  if (!g.configured) {
+    body = `<p class="caption">Colle l'identifiant et le code secret du client OAuth créé dans Google Cloud. URI de redirection autorisée à déclarer :</p>
+      <div class="list-row"><code class="label-m">${esc(g.redirect_uri || '')}</code><button type="button" class="icon-btn" data-act="copy-email" data-email="${esc(g.redirect_uri || '')}" aria-label="Copier l'URI">${icon('copy')}</button></div>
+      <button class="btn" type="button" data-act="g-client">Renseigner le client OAuth</button>`;
+  } else if (!g.connected) {
+    body = `<p class="caption">Client OAuth enregistré. Connecte ton compte : Google affichera un avertissement « application non validée », c'est normal pour un outil personnel (Paramètres avancés › Accéder à Environnement Cete).</p>
+      <div class="acts-row"><button class="btn" type="button" data-act="g-connect">Connecter Google Agenda</button><button class="btn ghost" type="button" data-act="g-client">Modifier le client OAuth</button></div>`;
+  } else {
+    body = `${(g.calendars || []).map((c) => `<div class="list-row"><span class="cal-legend" data-css="--c:${c.color}"></span><span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${c.primary ? 'Agenda principal · ' : ''}${c.writable ? 'Lecture et écriture' : 'Lecture seule'}</span></span>
+        <button type="button" class="toggle" role="switch" aria-checked="${c.on ? 'true' : 'false'}" aria-label="Afficher ${esc(c.name)}" data-act="g-toggle" data-id="${esc(c.id)}"></button></div>`).join('') || empty('Aucun agenda.')}
+      <div class="acts-row"><button class="btn secondary small" type="button" data-act="g-refresh">Actualiser la liste</button><button class="btn ghost small" type="button" data-act="g-client">Client OAuth</button><button class="btn danger small" type="button" data-act="g-disconnect">Déconnecter</button></div>`;
+  }
+  return `<section class="card" id="agendas"><div class="card-head"><h2 class="h-s">Google Agenda</h2><span class="aside">${g.connected ? 'Connecté · ' + esc(g.email) : g.configured ? 'Non connecté' : 'À configurer'}</span></div>${body}</section>`;
+}
+function googleClientModal() {
+  const g = D().google || {};
+  modal({ title: 'Client OAuth Google', values: { client_id: g.client_id || '' }, submit: 'Enregistrer',
+    fields: [{ name: 'client_id', label: 'ID client', wide: true, required: true, placeholder: '…apps.googleusercontent.com' },
+      { name: 'client_secret', label: g.configured ? 'Code secret du client (laisser vide pour garder l\'actuel)' : 'Code secret du client', type: 'password', wide: true }],
+    note: 'Le code secret est chiffré sur le serveur et ne sera plus affiché.',
+    onSubmit: async (v) => { const r = await api('google_client', v); S.data.google = r.google; render(); } });
+}
+async function googleAfterRedirect() {
+  const m = /[?&]google=([^&]*)/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, '', '#/configuration');
+  const msg = decodeURIComponent(m[1]);
+  if (msg === 'ok') { toast('Google Agenda connecté.'); } else toast(msg, true);
+}
+
 const CAL_COLORS = [['#8fa98b', 'Sauge'], ['#c7a07a', 'Terre'], ['#d0745b', 'Brique'], ['#7f95b3', 'Ardoise'], ['#a28fc4', 'Lavande'], ['#d9c38f', 'Sable']];
 function calendarModal(c) {
   modal({ title: c ? `Agenda · ${c.name}` : 'Relier un agenda Google', values: c ? { name: c.name, color: c.color } : { name: 'Agenda', color: CAL_COLORS[(D().calendars || []).length % CAL_COLORS.length][0] },
@@ -445,7 +479,8 @@ function viewConfig() {
     <div class="col grow">
       <section class="card" id="entreprise"><div class="card-head"><h2 class="h-s">Entreprise</h2></div><div class="form-grid">${fields('company', COMPANY_FIELDS, co)}</div></section>
       <section class="card" id="facturation"><div class="card-head"><h2 class="h-s">Facturation</h2></div><div class="form-grid">${fields('billing', BILLING_FIELDS, bi)}</div></section>
-      <section class="card" id="agendas"><div class="card-head"><h2 class="h-s">Agendas Google</h2><button class="aside" type="button" data-act="cal-add">Ajouter un agenda</button></div>
+      ${googleSection()}
+      <section class="card"><div class="card-head"><h2 class="h-s">Agendas iCal (lecture seule)</h2><button class="aside" type="button" data-act="cal-add">Ajouter par adresse iCal</button></div>
         ${(D().calendars || []).map((c) => `<div class="list-row"><span class="cal-legend" data-css="--c:${c.color}"></span><button type="button" class="stack" data-act="cal-edit" data-id="${esc(c.id)}"><span class="label-m">${esc(c.name)}</span><span class="caption">Adresse iCal enregistrée (chiffrée)</span></button></div>`).join('') || empty('Aucun agenda relié.')}
         <p class="note">Dans Google Agenda : ⚙ Paramètres › clique sur l'agenda à gauche › « Intégrer l'agenda » › copie l'« Adresse secrète au format iCal ». Lecture seule, actualisée toutes les 5 minutes. L'adresse est chiffrée sur le serveur et n'est plus jamais affichée.</p></section>
       <div class="row"><section class="card grow" id="connexions"><div class="card-head"><h2 class="h-s">Connexions</h2></div>${conn || empty('Aucune connexion déclarée.')}
@@ -482,6 +517,7 @@ function modal({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, o
   const root = $('#modal-root');
   const control = (f) => {
     const v = values[f.name] ?? f.value ?? '';
+    if (f.type === 'checkbox') return `<span class="check"><input type="checkbox" name="${f.name}" ${v === true || v === 'on' || v === 1 ? 'checked' : ''}></span>`;
     if (f.type === 'textarea') return `<textarea class="input" name="${f.name}" rows="${f.rows || 5}" placeholder="${esc(f.placeholder || '')}">${esc(v)}</textarea>`;
     if (f.type === 'select') return `<select class="input" name="${f.name}" ${f.required ? 'required' : ''}>${f.placeholder ? `<option value="">${f.placeholder}</option>` : ''}${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
     return `<input class="input" name="${f.name}" type="${f.type || 'text'}" value="${esc(v)}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''} placeholder="${esc(f.placeholder || '')}">`;
@@ -628,6 +664,11 @@ const ACTIONS = {
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
   'cal-add': () => calendarModal(null),
+  'g-client': () => googleClientModal(),
+  'g-connect': async () => { const r = await api('google_auth', {}); location.href = r.url; },
+  'g-toggle': async (id, el) => { const r = await api('google_toggle', { id, on: el.getAttribute('aria-checked') !== 'true' }); S.data.google = r.google; CAL.reset(); render(); },
+  'g-refresh': async () => { const r = await api('google_refresh', {}); S.data.google = r.google; CAL.reset(); render(); toast('Liste des agendas actualisée.'); },
+  'g-disconnect': async (id, el) => { if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.textContent = 'Confirmer la déconnexion'; return; } const r = await api('google_disconnect', {}); S.data.google = r.google; CAL.reset(); render(); },
   'cal-edit': (id) => calendarModal((D().calendars || []).find((c) => c.id === id)),
   'copy-email': async (id, el) => { await navigator.clipboard.writeText(el.dataset.email); toast('Adresse copiée.'); },
   'edit-links': (id) => linksModal(clientById(Number(id))),
@@ -727,7 +768,7 @@ window.ceteSyncFromName = async () => { if (!window.name.startsWith('CETE:')) re
 window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null;
 
 const CAL = window.CeteCalendar;
-CAL.init({ S, api, esc, icon, empty, topbar, render, route, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
+CAL.init({ S, api, esc, icon, empty, topbar, render, route, modal, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
 
 window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; render(); window.scrollTo(0, 0); } });
 
@@ -740,6 +781,7 @@ async function boot() {
     if (!st.user) { app.innerHTML = viewLogin(); window.ceteBackground?.($('.login-photo canvas'), 1); return; }
     S.data = await api('data');
     render();
+    googleAfterRedirect();
   } catch (e) { app.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
 }
 boot();

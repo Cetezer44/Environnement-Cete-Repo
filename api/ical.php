@@ -37,14 +37,14 @@ function calendar_save(array $in): array
     $color = preg_match('/^#[0-9a-f]{6}$/i', (string)($in['color'] ?? '')) ? strtolower($in['color']) : '#8fa98b';
     $url = trim((string)($in['url'] ?? ''));
     $url = preg_replace('#^webcal://#i', 'https://', $url);
-    if ($name === '') fail(422, "Donne un nom à l'agenda.");
+    if ($name === '') api_error(422, "Donne un nom à l'agenda.");
     $i = $id === '' ? null : array_search($id, array_column($cals, 'id'), true);
-    if ($id !== '' && $i === false) fail(404, 'Agenda introuvable.');
-    if ($i === null && $url === '') fail(422, "Colle l'adresse secrète au format iCal de l'agenda.");
-    if ($url !== '' && !calendar_url_ok($url)) fail(422, "Adresse invalide : colle l'« Adresse secrète au format iCal » (https://calendar.google.com/…/basic.ics).");
+    if ($id !== '' && $i === false) api_error(404, 'Agenda introuvable.');
+    if ($i === null && $url === '') api_error(422, "Colle l'adresse secrète au format iCal de l'agenda.");
+    if ($url !== '' && !calendar_url_ok($url)) api_error(422, "Adresse invalide : colle l'« Adresse secrète au format iCal » (https://calendar.google.com/…/basic.ics).");
     if ($url !== '') {
         $ics = ical_download($url);
-        if (!str_contains($ics, 'BEGIN:VCALENDAR')) fail(422, "Cette adresse ne renvoie pas un agenda iCal. Vérifie qu'il s'agit bien de l'adresse secrète.");
+        if (!str_contains($ics, 'BEGIN:VCALENDAR')) api_error(422, "Cette adresse ne renvoie pas un agenda iCal. Vérifie qu'il s'agit bien de l'adresse secrète.");
     }
     $row = ['id' => $id ?: bin2hex(random_bytes(6)), 'name' => $name, 'color' => $color, 'url' => $url !== '' ? vault_seal($url) : $cals[$i]['url']];
     if ($i === null) $cals[] = $row; else $cals[$i] = $row;
@@ -80,8 +80,8 @@ function ical_download(string $url): string
     $body = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     curl_close($ch);
-    if (!is_string($body) || $code !== 200) fail(502, "L'agenda n'a pas pu être lu (réponse $code). Vérifie l'adresse iCal dans Configuration.");
-    if (strlen($body) > 20_000_000) fail(502, 'Agenda trop volumineux.');
+    if (!is_string($body) || $code !== 200) api_error(502, "L'agenda n'a pas pu être lu (réponse $code). Vérifie l'adresse iCal dans Configuration.");
+    if (strlen($body) > 20_000_000) api_error(502, 'Agenda trop volumineux.');
     return $body;
 }
 
@@ -275,7 +275,7 @@ function calendar_events(string $from, string $to, bool $fresh = false): array
     $tz = new DateTimeZone(ICAL_TZ);
     $a = DateTimeImmutable::createFromFormat('!Y-m-d', $from, $tz);
     $b = DateTimeImmutable::createFromFormat('!Y-m-d', $to, $tz);
-    if (!$a || !$b || $b <= $a || $a->diff($b)->days > ICAL_MAX_DAYS) fail(422, 'Période invalide.');
+    if (!$a || !$b || $b <= $a || $a->diff($b)->days > ICAL_MAX_DAYS) api_error(422, 'Période invalide.');
     $out = [];
     $errors = [];
     foreach (calendars_all() as $cal) {

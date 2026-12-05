@@ -376,3 +376,10 @@ textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-si
 .cal-detail a { text-decoration: underline; text-underline-offset: 2px; }
 .cal-detail .btn { text-decoration: none; }
 @media (max-width: 900px) { .cal { height: auto; } .cal-scroll { max-height: 70vh; } }
+.check { display: flex; align-items: center; height: 40px; }
+.check input { width: 18px; height: 18px; accent-color: var(--bg-inverse); }
+.acts-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#agendas code { font: 400 12px/18px ui-monospace, Menlo, monospace; overflow-wrap: anywhere; flex: 1; }
+.cal-ev.drag { cursor: grab; touch-action: none; }
+.cal-ev.dragging { cursor: grabbing; opacity: .85; z-index: 5; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.cal-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }

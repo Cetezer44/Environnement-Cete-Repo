@@ -13,7 +13,7 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 # Rien de ce qui n'est pas destiné au navigateur n'est servi : dépôt Git, configuration, sources de l'API
 RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule (^|/)\. - [F,L]
-RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|cache/.*|api/lib\.php|api/ical\.php)$ - [F,L]
+RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|cache/.*|api/lib\.php|api/ical\.php|api/google\.php)$ - [F,L]
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
 require __DIR__ . '/ical.php';
+require __DIR__ . '/google.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('[cete] ' . $e->getMessage());
@@ -116,14 +117,16 @@ if ($route === 'data') {
     }
     unset($rows, $r);
     $data['settings'] = [];
-    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if ($s['k'] !== 'calendars') $data['settings'][$s['k']] = json_decode($s['v'], true);
+    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
     $data['calendars'] = calendars_public(); // sans les adresses iCal
+    $data['google'] = g_public(); // sans secret ni jeton
     out($data);
 }
 
 $uid = require_auth(true);
 $in = body();
 
+try {
 switch ($route) {
     case 'save':
         $entity = (string)($in['entity'] ?? '');
@@ -160,8 +163,33 @@ switch ($route) {
         db()->prepare('DELETE FROM credentials WHERE id = ?')->execute([(int)($in['id'] ?? 0)]);
         out(['ok' => true]);
 
-    case 'calendar': // événements des agendas Google sur une période (≤ 62 jours)
-        out(calendar_events((string)($in['from'] ?? ''), (string)($in['to'] ?? ''), !empty($in['fresh'])));
+    case 'calendar': // événements (Google Agenda via l'API + agendas iCal) sur une période (≤ 62 jours)
+        $ical = calendar_events((string)($in['from'] ?? ''), (string)($in['to'] ?? ''), !empty($in['fresh']));
+        try { $gg = g_events((string)$in['from'], (string)$in['to']); } catch (Throwable $e) { $gg = ['events' => [], 'errors' => ['Google Agenda']]; }
+        $all = array_merge($gg['events'], $ical['events']);
+        usort($all, fn($x, $y) => [$x['start'], $x['end']] <=> [$y['start'], $y['end']]);
+        out(['events' => $all, 'errors' => array_merge($gg['errors'], $ical['errors'])]);
+
+    case 'google_client':
+        out(['google' => g_set_client($in)]);
+
+    case 'google_auth':
+        out(['url' => g_auth_url()]);
+
+    case 'google_refresh':
+        out(['google' => g_refresh_calendars()]);
+
+    case 'google_toggle':
+        out(['google' => g_toggle_calendar((string)($in['id'] ?? ''), !empty($in['on']))]);
+
+    case 'google_disconnect':
+        out(['google' => g_disconnect()]);
+
+    case 'event_save':
+        out(g_event_save($in));
+
+    case 'event_delete':
+        out(g_event_delete($in));
 
     case 'calendar_save':
         out(['calendars' => calendar_save($in)]);
@@ -221,6 +249,9 @@ switch ($route) {
             db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([password_hash((string)$in['password'], PASSWORD_DEFAULT), $uid]);
         }
         out(['ok' => true]);
+}
+} catch (RuntimeException $e) { // erreurs des modules d'agenda (api_error)
+    fail($e->getCode() >= 400 && $e->getCode() < 600 ? $e->getCode() : 500, $e->getMessage());
 }
 
 fail(404, 'Action inconnue.');
