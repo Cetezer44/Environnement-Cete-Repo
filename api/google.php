@@ -92,6 +92,9 @@ function g_callback(string $code, string $state): void
         'redirect_uri' => g_redirect_uri(), 'grant_type' => 'authorization_code',
     ]);
     if ($st !== 200 || empty($tok['access_token'])) api_error(502, 'Google a refusé la connexion : ' . ($tok['error_description'] ?? $tok['error'] ?? "code $st"));
+    if (!str_contains(' ' . ($tok['scope'] ?? G_SCOPE) . ' ', ' ' . G_SCOPE . ' ')) {
+        api_error(403, "Accès à l'agenda non accordé : sur l'écran Google, coche la case « Afficher, modifier, partager et supprimer définitivement tous les agendas… » puis valide.");
+    }
     if (!empty($tok['refresh_token'])) $g['refresh_token'] = vault_seal($tok['refresh_token']);
     if (empty($g['refresh_token'])) api_error(502, "Google n'a pas fourni d'accès durable. Retire l'accès dans ton compte Google puis reconnecte-toi.");
     $g['access_token'] = vault_seal($tok['access_token']);
@@ -135,6 +138,10 @@ function g_api(string $method, string $path, ?array $json = null): array
     [$st, $data] = g_http($method, G_API . $path, $json, null, g_token());
     if ($st >= 400) {
         $msg = $data['error']['message'] ?? "erreur $st";
+        if ($st === 403 && str_contains($msg, 'insufficient authentication scopes')) {
+            $g = g_settings(); unset($g['refresh_token'], $g['access_token']); g_save($g);
+            api_error(409, "L'accès à l'agenda n'a pas été accordé. Reconnecte Google Agenda en cochant la case des agendas sur l'écran Google.");
+        }
         api_error($st === 404 ? 404 : ($st === 403 ? 403 : 502), "Google Agenda : $msg");
     }
     return $data;
