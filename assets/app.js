@@ -499,9 +499,9 @@ function viewPerso() {
   const numRow = (n) => {
     const shown = Object.prototype.hasOwnProperty.call(S.docRevealed, n.id);
     return `<div class="list-row cred doc-num"><button class="stack" data-act="edit-docnum" data-id="${n.id}" title="Modifier"><span class="caption">${esc(n.label)}</span>
-        <span class="cred-pass"><span class="secret ${shown ? '' : 'masked'}">${shown ? esc(S.docRevealed[n.id]) : '•••• •••• ••••'}</span></span></button>
-      <span class="cred-tools"><button class="icon-btn" data-act="docnum-reveal" data-id="${n.id}" aria-pressed="${shown}" aria-label="${shown ? 'Masquer' : 'Afficher'} : ${esc(n.label)}" title="${shown ? 'Masquer' : 'Afficher'}">${icon(shown ? 'eye-off' : 'eye')}</button>
-        <button class="icon-btn" data-act="docnum-copy" data-id="${n.id}" aria-label="Copier : ${esc(n.label)}" title="Copier">${icon('copy')}</button></span></div>`;
+        <span class="cred-pass">${!n.has_value ? '<span class="muted">À renseigner</span>' : `<span class="secret ${shown ? '' : 'masked'}">${shown ? esc(S.docRevealed[n.id]) : '•••• •••• ••••'}</span>`}</span></button>
+      ${!n.has_value ? '' : `<span class="cred-tools"><button class="icon-btn" data-act="docnum-reveal" data-id="${n.id}" aria-pressed="${shown}" aria-label="${shown ? 'Masquer' : 'Afficher'} : ${esc(n.label)}" title="${shown ? 'Masquer' : 'Afficher'}">${icon(shown ? 'eye-off' : 'eye')}</button>
+        <button class="icon-btn" data-act="docnum-copy" data-id="${n.id}" aria-label="Copier : ${esc(n.label)}" title="Copier">${icon('copy')}</button></span>`}</div>`;
   };
   const card = (d) => {
     const img = d.mime.startsWith('image/') && d.mime !== 'image/heic';
@@ -533,7 +533,7 @@ function docViewer(d) {
 function docNumModal(n, docId) {
   modal({ title: n ? n.label : 'Nouveau numéro', values: n ? { label: n.label } : {}, submit: n ? 'Enregistrer' : 'Ajouter',
     fields: [{ name: 'label', label: 'Libellé', wide: true, required: true, placeholder: 'N° de carte, N° de sécurité sociale, IBAN…' },
-      { name: 'value', label: n ? 'Numéro (laisser vide pour garder l\'actuel)' : 'Numéro', type: 'password', wide: true }],
+      { name: 'value', label: n?.has_value ? 'Numéro (laisser vide pour garder l\'actuel)' : 'Numéro', type: 'password', wide: true }],
     note: 'Le numéro est chiffré sur le serveur et ne s\'affiche qu\'à la demande.',
     onSubmit: async (v) => { await api('doc_number', { ...v, id: n?.id, document_id: n?.document_id ?? docId }); delete S.docRevealed[n?.id]; await reload(); },
     onDelete: n && (async () => { await api('doc_number_delete', { id: n.id }); await reload(); }) });

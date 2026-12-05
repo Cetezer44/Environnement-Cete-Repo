@@ -121,9 +121,8 @@ function doc_number_save(PDO $pdo, array $in): array
         $st = $pdo->prepare('SELECT COUNT(*) FROM documents WHERE id = ?');
         $st->execute([$doc]);
         if (!$st->fetchColumn()) api_error(422, 'Document inconnu.');
-        if ($value === '') api_error(422, 'Saisis le numéro.');
         $pos = (int)$pdo->query('SELECT COALESCE(MAX(position), 0) + 1 FROM doc_numbers')->fetchColumn();
-        $pdo->prepare('INSERT INTO doc_numbers (document_id, label, secret, position) VALUES (?, ?, ?, ?)')->execute([$doc, $label, vault_seal($value), $pos]);
+        $pdo->prepare('INSERT INTO doc_numbers (document_id, label, secret, position) VALUES (?, ?, ?, ?)')->execute([$doc, $label, $value !== '' ? vault_seal($value) : null, $pos]);
         $id = (int)$pdo->lastInsertId();
     }
     return ['id' => $id];
