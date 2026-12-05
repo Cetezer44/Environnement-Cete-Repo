@@ -6,7 +6,8 @@ const CONFIG_FILE = __DIR__ . '/../config.php';
 
 // Champs modifiables par entité (liste blanche). Tout le reste est ignoré.
 const ENTITIES = [
-    'clients' => ['name', 'initials', 'tone', 'contact', 'email', 'status', 'logo', 'ca', 'encours', 'notes', 'dropbox_url', 'figma_url', 'website'],
+    'clients' => ['name', 'initials', 'tone', 'contact', 'email', 'status', 'logo', 'ca', 'encours', 'notes', 'dropbox_url', 'figma_url', 'website', 'phone'],
+    'contacts' => ['client_id', 'name', 'role', 'email', 'phone', 'position'],
     'invoices' => ['client_id', 'number', 'label', 'date', 'amount_ht', 'status'],
     'tasks' => ['client_id', 'title', 'col', 'tag', 'due_date', 'amount', 'position', 'notes'],
     'transactions' => ['date', 'label', 'category', 'amount'],
@@ -83,7 +84,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -106,6 +107,10 @@ function migrate(PDO $pdo): void
             try { $pdo->exec("ALTER TABLE clients ADD COLUMN $c VARCHAR(500) NOT NULL DEFAULT ''"); } catch (Throwable $e) { /* colonne déjà présente */ }
         }
     }
+    if ($v < 6) { // contacts : téléphone du contact de facturation + contacts supplémentaires
+        try { $pdo->exec("ALTER TABLE clients ADD COLUMN phone VARCHAR(64) NOT NULL DEFAULT ''"); } catch (Throwable $e) { /* colonne déjà présente */ }
+        foreach (schema(($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? 'sqlite' : 'mysql') as $sql) if (str_contains($sql, 'TABLE IF NOT EXISTS contacts')) $pdo->exec($sql);
+    }
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 
@@ -118,7 +123,8 @@ function schema(string $driver): array
         "CREATE TABLE IF NOT EXISTS users (id $pk, email VARCHAR(190) NOT NULL UNIQUE, name VARCHAR(190) NOT NULL, password_hash VARCHAR(255) NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS settings (k VARCHAR(64) PRIMARY KEY, v $long NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS login_attempts (id $pk, ip VARCHAR(64) NOT NULL, ts INT NOT NULL)$end",
-        "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT, dropbox_url VARCHAR(500) NOT NULL DEFAULT '', figma_url VARCHAR(500) NOT NULL DEFAULT '', website VARCHAR(500) NOT NULL DEFAULT '')$end",
+        "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT, dropbox_url VARCHAR(500) NOT NULL DEFAULT '', figma_url VARCHAR(500) NOT NULL DEFAULT '', website VARCHAR(500) NOT NULL DEFAULT '', phone VARCHAR(64) NOT NULL DEFAULT '')$end",
+        "CREATE TABLE IF NOT EXISTS contacts (id $pk, client_id INT NOT NULL, name VARCHAR(190) NOT NULL DEFAULT '', role VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', phone VARCHAR(64) NOT NULL DEFAULT '', position INT NOT NULL DEFAULT 0, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS invoices (id $pk, client_id INT NOT NULL, number VARCHAR(32) NOT NULL DEFAULT '', label VARCHAR(255) NOT NULL DEFAULT '', date DATE NULL, amount_ht DECIMAL(12,2) NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'a_facturer', source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, source VARCHAR(64) NOT NULL DEFAULT '', notes TEXT, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS credentials (id $pk, client_id INT NOT NULL, site VARCHAR(190) NOT NULL DEFAULT '', login VARCHAR(190) NOT NULL DEFAULT '', secret TEXT, position INT NOT NULL DEFAULT 0, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
@@ -254,14 +260,15 @@ function save_row(string $entity, array $row, ?PDO $pdo = null): int
         if (!$id && ($clean['name'] ?? '') === '') fail(422, 'Le nom du client est obligatoire.');
         if (isset($clean['name']) && ($clean['initials'] ?? '') === '') $clean['initials'] = initials($clean['name']);
     }
-    if (in_array($entity, ['tasks', 'invoices'], true) && (!$id || array_key_exists('client_id', $clean))) {
+    if (in_array($entity, ['tasks', 'invoices', 'contacts'], true) && (!$id || array_key_exists('client_id', $clean))) {
         $st = $pdo->prepare('SELECT COUNT(*) FROM clients WHERE id = ?');
         $st->execute([$clean['client_id'] ?? 0]);
         if (!$st->fetchColumn()) {
-            fail(422, $entity === 'tasks' ? 'Une tâche ne peut pas être créée sans client.' : 'Une facture doit être reliée à un client.');
+            fail(422, ['tasks' => 'Une tâche ne peut pas être créée sans client.', 'invoices' => 'Une facture doit être reliée à un client.', 'contacts' => 'Un contact doit être relié à un client.'][$entity]);
         }
     }
     if ($entity === 'tasks' && !$id && ($clean['title'] ?? '') === '') fail(422, 'Le titre de la tâche est obligatoire.');
+    if ($entity === 'contacts' && !$id && ($clean['name'] ?? '') === '' && ($clean['email'] ?? '') === '') fail(422, 'Indique au moins un nom ou un e-mail.');
     if (!$clean) return $id;
     if ($id) {
         $set = implode(', ', array_map(fn($f) => "$f = ?", array_keys($clean)));
@@ -447,8 +454,8 @@ function apply_import(array $d, PDO $pdo): array
 {
     $stats = [];
     $pdo->beginTransaction();
-    if (isset($d['clients']) && is_array($d['clients']) && (int)$pdo->query('SELECT COUNT(*) FROM credentials')->fetchColumn() > 0) {
-        fail(409, 'Import refusé : remplacer les clients effacerait les accès enregistrés dans leurs fiches.');
+    if (isset($d['clients']) && is_array($d['clients']) && (int)$pdo->query('SELECT (SELECT COUNT(*) FROM credentials) + (SELECT COUNT(*) FROM contacts)')->fetchColumn() > 0) {
+        fail(409, 'Import refusé : remplacer les clients effacerait les accès et les contacts enregistrés dans leurs fiches.');
     }
     foreach (['tasks', 'invoices', 'transactions', 'subscriptions', 'optimisations', 'clients'] as $e) {
         if (isset($d[$e]) && is_array($d[$e])) $pdo->exec("DELETE FROM $e");

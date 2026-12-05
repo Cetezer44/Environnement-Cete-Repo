@@ -98,7 +98,7 @@ if ($route === 'data') {
     $pdo = db();
     $data = [];
     $order = ['clients' => 'ca DESC, name', 'invoices' => 'date DESC, id DESC', 'tasks' => 'position, id', 'transactions' => 'date DESC, id',
-        'subscriptions' => 'amount DESC', 'optimisations' => 'position, id'];
+        'subscriptions' => 'amount DESC', 'optimisations' => 'position, id', 'contacts' => 'client_id, position, id'];
     foreach ($order as $e => $by) $data[$e] = $pdo->query("SELECT * FROM $e ORDER BY $by")->fetchAll();
     // Coffre : jamais le mot de passe dans la liste, seulement s'il existe ; il se dévoile un par un (route reveal).
     $data['credentials'] = $pdo->query("SELECT id, client_id, site, login, position, CASE WHEN secret IS NULL OR secret = '' THEN 0 ELSE 1 END AS has_password FROM credentials ORDER BY client_id, position, id")->fetchAll();

@@ -41,6 +41,7 @@ const ICONS = {
   frame: 'M7 3V17M13 3V17M3 7H17M3 13H17',
   pen: 'M12.5 3.5L16.5 7.5L7 17H3V13L12.5 3.5ZM10.5 5.5L14.5 9.5',
   globe: 'M2.5 10a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0ZM2.5 10H17.5M10 2.5C12 4.6 13 7.1 13 10S12 15.4 10 17.5C8 15.4 7 12.9 7 10S8 4.6 10 2.5Z',
+  phone: 'M5 2.5H8L9.5 6.5L7.5 8C8.4 9.9 10.1 11.6 12 12.5L13.5 10.5L17.5 12V15C17.5 16.4 16.4 17.5 15 17.5C8.1 17.5 2.5 11.9 2.5 5C2.5 3.6 3.6 2.5 5 2.5Z',
   mail: 'M2.5 4.5H17.5V15.5H2.5V4.5ZM2.5 5L10 11L17.5 5',
   search: 'M3 8.5a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0ZM12.5 12.5L17 17',
   'eye-off': 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0ZM3.5 3.5L16.5 16.5',
@@ -292,13 +293,13 @@ function gmailUrl(to) {
   if (/@gmail\.com$/i.test(S.user?.email || '')) p.set('authuser', S.user.email);
   return `https://mail.google.com/mail/?${p}`;
 }
-// Sur Mac, le dossier Dropbox s'ouvre dans le Finder via le raccourci « Ouvrir Dropbox » (app Raccourcis) ; ⌥-clic garde la version web.
+// Sur Mac, le dossier Dropbox s'ouvre dans le Finder via la petite app « Cete Finder » (lien cete-finder://, sans fenêtre) ; ⌥-clic garde la version web.
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 function dropboxLocal(url) {
   const m = /^https:\/\/www\.dropbox\.com\/home\/(.+)$/i.exec(url || '');
   if (!m || !IS_MAC) return '';
   let path; try { path = decodeURIComponent(m[1]); } catch { return ''; }
-  return `shortcuts://run-shortcut?name=${encodeURIComponent('Ouvrir Dropbox')}&input=text&text=${encodeURIComponent(path)}`;
+  return `cete-finder://open/${encodeURIComponent(path)}`;
 }
 function shortcutsBlock(c) {
   const items = [['folder', 'Dropbox', safeUrl(c.dropbox_url)], ['frame', 'Figma', safeUrl(c.figma_url)], ['globe', 'Site', safeUrl(c.website)], ['mail', 'E-mail', c.email ? gmailUrl(c.email) : '']];
@@ -309,6 +310,32 @@ function shortcutsBlock(c) {
     ? `<a class="shortcut" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${lab === 'E-mail' ? 'Nouveau mail à ' + esc(c.email) : 'Ouvrir ' + esc(url)}">${icon(ic)}<span>${lab}</span></a>`
     : `<button class="shortcut empty-link" data-act="edit-links" data-id="${c.id}" title="Ajouter le lien ${lab}">${icon(ic)}<span>${lab}</span></button>`; }).join('')}
     <button class="icon-btn" data-act="edit-links" data-id="${c.id}" aria-label="Modifier les raccourcis de ${esc(c.name)}" title="Modifier les liens">${icon('pen')}</button></div>`;
+}
+// Contacts : un contact de facturation (champs de la fiche) et autant de contacts supplémentaires que nécessaire.
+function contactRow({ act, id, over, name, sub, email, phone }) {
+  return `<div class="list-row contact"><button class="stack" data-act="${act}" data-id="${id}" title="Modifier">${over ? `<span class="overline">${over}</span>` : ''}<span class="label-m">${esc(name) || '<span class="muted">À renseigner</span>'}</span>${sub ? `<span class="caption">${esc(sub)}</span>` : ''}</button>
+    <span class="cred-tools">${email ? `<a class="icon-btn" href="${esc(gmailUrl(email))}" target="_blank" rel="noopener noreferrer" title="Écrire à ${esc(email)}" aria-label="Écrire à ${esc(name || email)}">${icon('mail')}</a>` : ''}${phone ? `<a class="icon-btn" href="tel:${esc(phone.replace(/[^+\d]/g, ''))}" title="Appeler le ${esc(phone)}" aria-label="Appeler ${esc(name || phone)}">${icon('phone')}</a>` : ''}</span></div>`;
+}
+function contactsBlock(c) {
+  const extra = (D().contacts || []).filter((x) => x.client_id === c.id);
+  const n = extra.length + (c.contact || c.email ? 1 : 0);
+  return `<div><div class="card-head"><h3 class="h-s">Contacts</h3><span class="aside">${n} contact${n > 1 ? 's' : ''}</span></div>
+    ${contactRow({ act: 'edit-billing', id: c.id, over: 'Facturation', name: c.contact, sub: [c.email, c.phone].filter(Boolean).join(' · '), email: c.email, phone: c.phone })}
+    ${extra.map((x) => contactRow({ act: 'edit-contact', id: x.id, name: x.name, sub: [x.role, x.email, x.phone].filter(Boolean).join(' · '), email: x.email, phone: x.phone })).join('')}
+    <button class="kadd more" data-act="new-contact" data-id="${c.id}">${icon('plus')}Ajouter un contact</button></div>`;
+}
+function billingModal(c) {
+  modal({ title: `Contact de facturation · ${c.name}`, values: { contact: c.contact || '', email: c.email || '', phone: c.phone || '' },
+    fields: [{ name: 'contact', label: 'Nom', wide: true }, { name: 'email', label: 'E-mail', type: 'email', wide: true }, { name: 'phone', label: 'Téléphone', type: 'tel', wide: true }],
+    note: 'Cet e-mail sert aussi au raccourci « E-mail » de la fiche.',
+    onSubmit: (v) => save('clients', { ...v, id: c.id }) });
+}
+function contactModal(x, clientId) {
+  modal({ title: x ? 'Contact' : 'Nouveau contact', values: x || {},
+    fields: [{ name: 'name', label: 'Nom', wide: true }, { name: 'role', label: 'Rôle', wide: true, placeholder: 'Direction, chef de projet, communication…' },
+      { name: 'email', label: 'E-mail', type: 'email', wide: true }, { name: 'phone', label: 'Téléphone', type: 'tel', wide: true }],
+    onSubmit: (v) => { if (!v.name && !v.email) throw new Error('Indique au moins un nom ou un e-mail.'); return save('contacts', { ...v, id: x?.id, client_id: x?.client_id ?? clientId }); },
+    onDelete: x && (async () => { await api('delete', { entity: 'contacts', id: x.id }); await reload(); }) });
 }
 function linksModal(c) {
   modal({ title: `Raccourcis · ${c.name}`, values: { dropbox_url: c.dropbox_url || '', figma_url: c.figma_url || '', website: c.website || '', email: c.email || '' },
@@ -335,7 +362,7 @@ function viewClients() {
       <div class="minis"><div class="mini"><span class="overline">CA ${year}</span><b class="num">${ca(c.ca)}</b></div><div class="mini"><span class="overline">Encours</span><b class="num">${eur(c.encours)}</b></div></div>
       ${shortcutsBlock(c)}
       ${vaultBlock(c)}
-      <label class="field"><span>Contact facturation</span><input class="input" data-change="client-contact" data-id="${c.id}" value="${esc(c.contact)}" placeholder="À renseigner"></label>
+      ${contactsBlock(c)}
       <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
       <div class="inv-scroll" tabindex="0" aria-label="Factures de ${esc(c.name)}">${inv.map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div></div>
       <button class="btn block" data-act="new-invoice" data-id="${c.id}">Nouvelle facture pour ${esc(c.name)}</button></aside>`;
@@ -563,6 +590,9 @@ const ACTIONS = {
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
   'edit-links': (id) => linksModal(clientById(Number(id))),
+  'edit-billing': (id) => billingModal(clientById(Number(id))),
+  'new-contact': (id) => contactModal(null, Number(id)),
+  'edit-contact': (id) => contactModal((D().contacts || []).find((x) => x.id === Number(id))),
   more: (id, el) => { S.limits[id] += Number(el.dataset.step); render(); },
   'new-tx': () => simpleModal('transactions', 'Nouvelle transaction', TX_FIELDS, null, { date: isoToday() }),
   'edit-tx': (id) => simpleModal('transactions', 'Transaction', TX_FIELDS, byId('transactions', id)),

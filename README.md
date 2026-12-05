@@ -56,3 +56,11 @@ Clients > Importer : CSV `nom;contact;e-mail`.
 ```sh
 CETE_SQLITE=/tmp/cete.sqlite php -S 127.0.0.1:8765
 ```
+
+## Ouvrir les dossiers Dropbox dans le Finder (Mac)
+
+Le bouton Dropbox d'une fiche client envoie un lien `cete-finder://open/<chemin>` ; la petite app « Cete Finder » (sans fenêtre ni icône dans le Dock) ouvre le dossier correspondant dans `~/Library/CloudStorage/Dropbox` ou `~/Dropbox`. Installation, une fois, dans le Terminal :
+
+    curl -fsSL https://dashboard.cete.studio/tools/cete-finder.sh | bash
+
+⌥-clic sur le bouton ouvre la version web de Dropbox.

@@ -299,3 +299,6 @@ textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-si
 .search .input { width: 100%; padding-left: 40px; }
 .search .input::-webkit-search-cancel-button { cursor: pointer; }
 .client-row[hidden], .search-empty[hidden] { display: none; }
+.contact { align-items: center; padding-left: 0; padding-right: 0; }
+.contact > .stack { flex: 1; align-items: flex-start; text-align: left; gap: 2px; min-width: 0; }
+.contact .caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
