@@ -288,11 +288,14 @@ function filterClients(q) {
 
 // Raccourcis de la fiche : dossier Dropbox, fichier Figma, site, nouveau mail Gmail. Un raccourci vide ouvre la saisie du lien.
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
-function gmailUrl(to) {
-  const p = new URLSearchParams({ view: 'cm', fs: '1', to });
-  if (/@gmail\.com$/i.test(S.user?.email || '')) p.set('authuser', S.user.email);
-  return `https://mail.google.com/mail/?${p}`;
+// Gmail ne sait pas préremplir la fenêtre « Nouveau message » de la boîte de réception : l'adresse est copiée au clic, ⌘V dans « À ».
+function gmailUrl() {
+  const u = /@gmail\.com$/i.test(S.user?.email || '') ? `?authuser=${encodeURIComponent(S.user.email)}` : '';
+  return `https://mail.google.com/mail/${u}#inbox?compose=new`;
 }
+const mailLink = (email, label, cls, inner) => `<a class="${cls}" href="${esc(gmailUrl())}" target="_blank" rel="noopener noreferrer" data-mail="${esc(email)}" title="Nouveau message à ${esc(email)} (adresse copiée, ⌘V dans « À »)" aria-label="Écrire à ${esc(label)}">${inner}</a>`;
+const copyBtn = (email, label) => `<button class="icon-btn" data-act="copy-email" data-email="${esc(email)}" title="Copier ${esc(email)}" aria-label="Copier l'adresse de ${esc(label)}">${icon('copy')}</button>`;
+
 // Sur Mac, le dossier Dropbox s'ouvre dans le Finder via la petite app « Cete Finder » (lien cete-finder://, sans fenêtre) ; ⌥-clic garde la version web.
 const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 function dropboxLocal(url) {
@@ -302,9 +305,10 @@ function dropboxLocal(url) {
   return `cete-finder://open/${encodeURIComponent(path)}`;
 }
 function shortcutsBlock(c) {
-  const items = [['folder', 'Dropbox', safeUrl(c.dropbox_url)], ['frame', 'Figma', safeUrl(c.figma_url)], ['globe', 'Site', safeUrl(c.website)], ['mail', 'E-mail', c.email ? gmailUrl(c.email) : '']];
+  const items = [['folder', 'Dropbox', safeUrl(c.dropbox_url)], ['frame', 'Figma', safeUrl(c.figma_url)], ['globe', 'Site', safeUrl(c.website)], ['mail', 'E-mail', c.email ? gmailUrl() : '']];
   return `<div class="shortcuts">${items.map(([ic, lab, url]) => {
     const local = lab === 'Dropbox' ? dropboxLocal(url) : '';
+    if (lab === 'E-mail' && url) return mailLink(c.email, c.contact || c.name, 'shortcut', `${icon(ic)}<span>${lab}</span>`);
     if (local) return `<a class="shortcut" href="${esc(local)}" data-web="${esc(url)}" title="Ouvrir dans le Finder (⌥-clic : Dropbox web)">${icon(ic)}<span>${lab}</span></a>`;
     return url
     ? `<a class="shortcut" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${lab === 'E-mail' ? 'Nouveau mail à ' + esc(c.email) : 'Ouvrir ' + esc(url)}">${icon(ic)}<span>${lab}</span></a>`
@@ -314,7 +318,7 @@ function shortcutsBlock(c) {
 // Contacts : un contact de facturation (champs de la fiche) et autant de contacts supplémentaires que nécessaire.
 function contactRow({ act, id, over, name, sub, email, phone }) {
   return `<div class="list-row contact"><button class="stack" data-act="${act}" data-id="${id}" title="Modifier">${over ? `<span class="overline">${over}</span>` : ''}<span class="label-m">${esc(name) || '<span class="muted">À renseigner</span>'}</span>${sub ? `<span class="caption">${esc(sub)}</span>` : ''}</button>
-    <span class="cred-tools">${email ? `<a class="icon-btn" href="${esc(gmailUrl(email))}" target="_blank" rel="noopener noreferrer" title="Écrire à ${esc(email)}" aria-label="Écrire à ${esc(name || email)}">${icon('mail')}</a>` : ''}${phone ? `<a class="icon-btn" href="tel:${esc(phone.replace(/[^+\d]/g, ''))}" title="Appeler le ${esc(phone)}" aria-label="Appeler ${esc(name || phone)}">${icon('phone')}</a>` : ''}</span></div>`;
+    <span class="cred-tools">${email ? copyBtn(email, name || email) + mailLink(email, name || email, 'icon-btn', icon('mail')) : ''}${phone ? `<a class="icon-btn" href="tel:${esc(phone.replace(/[^+\d]/g, ''))}" title="Appeler le ${esc(phone)}" aria-label="Appeler ${esc(name || phone)}">${icon('phone')}</a>` : ''}</span></div>`;
 }
 function contactsBlock(c) {
   const extra = (D().contacts || []).filter((x) => x.client_id === c.id);
@@ -589,6 +593,7 @@ const ACTIONS = {
   'edit-cred': (id) => credModal(byId('credentials', id), null),
   reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
   'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
+  'copy-email': async (id, el) => { await navigator.clipboard.writeText(el.dataset.email); toast('Adresse copiée.'); },
   'edit-links': (id) => linksModal(clientById(Number(id))),
   'edit-billing': (id) => billingModal(clientById(Number(id))),
   'new-contact': (id) => contactModal(null, Number(id)),
@@ -616,6 +621,7 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
 });
+document.addEventListener('click', (e) => { const m = e.target.closest('a[data-mail]'); if (m) navigator.clipboard.writeText(m.dataset.mail).then(() => toast('Adresse copiée : colle-la avec ⌘V dans « À ».'), () => {}); }, true);
 document.addEventListener('click', (e) => { const a = e.target.closest('a[data-web]'); if (a && e.altKey) { e.preventDefault(); window.open(a.dataset.web, '_blank', 'noopener'); } }, true);
 document.addEventListener('input', (e) => { if (e.target.matches('[data-search-input]')) filterClients(e.target.value); });
 document.addEventListener('change', guard(async (e) => {
