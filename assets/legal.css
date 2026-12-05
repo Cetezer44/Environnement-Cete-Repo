@@ -1,0 +1,4 @@
+body { margin: 0; background: #0a0a0c; color: #f2eee8; font: 400 15px/1.6 "Helvetica Neue", system-ui, sans-serif; }
+main { max-width: 680px; margin: 0 auto; padding: 64px 24px; }
+h1 { font-weight: 500; font-size: 26px; } h2 { font-weight: 500; font-size: 18px; margin-top: 32px; }
+a { color: #c7b3a0; }
