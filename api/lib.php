@@ -24,6 +24,41 @@ function config(): ?array
     return $cfg;
 }
 
+/**
+ * Clé de chiffrement du coffre d'accès : générée au premier usage et ajoutée à config.php (hors dépôt, illisible depuis le web).
+ * Les mots de passe sont chiffrés en base (libsodium, secretbox) : une copie de la base seule ne les révèle pas.
+ */
+function vault_key(): string
+{
+    static $key = null;
+    if ($key !== null) return $key;
+    $cfg = config();
+    if (!$cfg) fail(503, 'Application non installée.');
+    if (!empty($cfg['vault_key'])) return $key = sodium_base642bin($cfg['vault_key'], SODIUM_BASE64_VARIANT_ORIGINAL);
+    $new = sodium_crypto_secretbox_keygen();
+    $cfg['vault_key'] = sodium_bin2base64($new, SODIUM_BASE64_VARIANT_ORIGINAL);
+    $php = "<?php\n// Généré par l'installation. Ne pas versionner. vault_key : clé du coffre d'accès, à conserver.\nreturn " . var_export($cfg, true) . ";\n";
+    if (file_put_contents(CONFIG_FILE, $php, LOCK_EX) === false) fail(500, 'Impossible d\'enregistrer la clé du coffre.');
+    @chmod(CONFIG_FILE, 0600);
+    return $key = $new;
+}
+
+function vault_seal(string $plain): string
+{
+    $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+    return base64_encode($nonce . sodium_crypto_secretbox($plain, $nonce, vault_key()));
+}
+
+function vault_open(?string $sealed): string
+{
+    if ($sealed === null || $sealed === '') return '';
+    $raw = base64_decode($sealed, true);
+    $n = SODIUM_CRYPTO_SECRETBOX_NONCEBYTES;
+    $plain = $raw === false || strlen($raw) <= $n ? false : sodium_crypto_secretbox_open(substr($raw, $n), substr($raw, 0, $n), vault_key());
+    if ($plain === false) fail(500, 'Mot de passe illisible (clé du coffre différente).');
+    return $plain;
+}
+
 function connect(array $db): PDO
 {
     $opt = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false];
@@ -48,7 +83,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -62,6 +97,9 @@ function migrate(PDO $pdo): void
     }
     if ($v < 3) { // notes libres sur les tâches
         try { $pdo->exec('ALTER TABLE tasks ADD COLUMN notes TEXT') ; } catch (Throwable $e) { /* colonne déjà présente */ }
+    }
+    if ($v < 4) { // coffre d'accès par client (mots de passe chiffrés)
+        foreach (schema(($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? 'sqlite' : 'mysql') as $sql) if (str_contains($sql, 'credentials')) $pdo->exec($sql);
     }
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
@@ -78,6 +116,7 @@ function schema(string $driver): array
         "CREATE TABLE IF NOT EXISTS clients (id $pk, name VARCHAR(190) NOT NULL, initials VARCHAR(4) NOT NULL DEFAULT '', tone VARCHAR(16) NOT NULL DEFAULT 'forest', contact VARCHAR(190) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'actif', logo $long, ca DECIMAL(12,2) NOT NULL DEFAULT 0, encours DECIMAL(12,2) NOT NULL DEFAULT 0, notes TEXT)$end",
         "CREATE TABLE IF NOT EXISTS invoices (id $pk, client_id INT NOT NULL, number VARCHAR(32) NOT NULL DEFAULT '', label VARCHAR(255) NOT NULL DEFAULT '', date DATE NULL, amount_ht DECIMAL(12,2) NOT NULL DEFAULT 0, status VARCHAR(16) NOT NULL DEFAULT 'a_facturer', source VARCHAR(64) NOT NULL DEFAULT '', FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS tasks (id $pk, client_id INT NOT NULL, title VARCHAR(255) NOT NULL, col VARCHAR(16) NOT NULL DEFAULT 'todo', tag VARCHAR(32) NOT NULL DEFAULT '', due_date DATE NULL, amount DECIMAL(12,2) NULL, position INT NOT NULL DEFAULT 0, source VARCHAR(64) NOT NULL DEFAULT '', notes TEXT, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
+        "CREATE TABLE IF NOT EXISTS credentials (id $pk, client_id INT NOT NULL, site VARCHAR(190) NOT NULL DEFAULT '', login VARCHAR(190) NOT NULL DEFAULT '', secret TEXT, position INT NOT NULL DEFAULT 0, FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE)$end",
         "CREATE TABLE IF NOT EXISTS transactions (id $pk, date DATE NOT NULL, label VARCHAR(190) NOT NULL, category VARCHAR(190) NOT NULL DEFAULT '', amount DECIMAL(12,2) NOT NULL)$end",
         "CREATE TABLE IF NOT EXISTS subscriptions (id $pk, name VARCHAR(190) NOT NULL, usage_label VARCHAR(190) NOT NULL DEFAULT '', amount DECIMAL(12,2) NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1)$end",
         "CREATE TABLE IF NOT EXISTS optimisations (id $pk, position INT NOT NULL DEFAULT 0, title VARCHAR(255) NOT NULL, detail VARCHAR(255) NOT NULL DEFAULT '', gain VARCHAR(64) NOT NULL DEFAULT '', done TINYINT NOT NULL DEFAULT 0)$end",
@@ -399,6 +438,9 @@ function apply_import(array $d, PDO $pdo): array
 {
     $stats = [];
     $pdo->beginTransaction();
+    if (isset($d['clients']) && is_array($d['clients']) && (int)$pdo->query('SELECT COUNT(*) FROM credentials')->fetchColumn() > 0) {
+        fail(409, 'Import refusé : remplacer les clients effacerait les accès enregistrés dans leurs fiches.');
+    }
     foreach (['tasks', 'invoices', 'transactions', 'subscriptions', 'optimisations', 'clients'] as $e) {
         if (isset($d[$e]) && is_array($d[$e])) $pdo->exec("DELETE FROM $e");
     }

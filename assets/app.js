@@ -35,6 +35,7 @@ const ICONS = {
   check: 'M4 10.5L8 14.5L16 5.5',
   chevron: 'M8 5L13 10L8 15',
   logout: 'M8 3H4V17H8M12 14L16 10L12 6M16 10H8',
+  copy: 'M7 7V4H16V13H13M4 7H13V16H4V7Z',
   eye: 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0Z',
   'eye-off': 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0ZM3.5 3.5L16.5 16.5',
 };
@@ -43,7 +44,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 55 18" role="img" aria-label="Cét�
 
 // ---------- État et API ----------
 // showCA : le chiffre d'affaires est masqué à chaque ouverture, et affiché seulement sur demande.
-const S = { showCA: false, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
+const S = { showCA: false, revealed: {}, limits: { tx: 12, pend: 8 }, user: null, csrf: null, data: null, clientId: null, txFilter: 'all', boardFilter: 0, newTaskCol: null };
 
 async function api(route, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF': S.csrf || '' }, body: JSON.stringify(body) };
@@ -242,6 +243,31 @@ function viewCompta() {
     <section class="card"><div class="card-head"><h2 class="h-s">Optimisations par ordre de priorité</h2><button class="aside" data-act="new-opt">${D().optimisations.length} actions · ajouter</button></div>${D().optimisations.map((o, i) => optRow(o, i + 1)).join('') || empty('Aucune action.')}</section>`;
 }
 
+// Coffre d'accès : les mots de passe restent masqués et ne sont demandés au serveur qu'au clic sur l'œil.
+function vaultBlock(c) {
+  const items = (D().credentials || []).filter((x) => x.client_id === c.id);
+  const row = (x) => {
+    const shown = Object.prototype.hasOwnProperty.call(S.revealed, x.id);
+    const pass = !x.has_password ? '<span class="muted">—</span>' : shown ? `<span class="secret">${esc(S.revealed[x.id])}</span>` : '<span class="secret masked">••••••••</span>';
+    return `<div class="list-row cred"><button class="stack" data-act="edit-cred" data-id="${x.id}" title="Modifier"><span class="label-m">${esc(x.site)}</span><span class="caption">${esc(x.login || 'Sans identifiant')}</span>${x.has_password ? `<span class="cred-pass">${pass}</span>` : ''}</button>
+      ${x.has_password ? `<span class="cred-tools"><button class="icon-btn" data-act="reveal" data-id="${x.id}" aria-pressed="${shown}" aria-label="${shown ? 'Masquer' : 'Afficher'} le mot de passe de ${esc(x.site)}" title="${shown ? 'Masquer' : 'Afficher'}">${icon(shown ? 'eye-off' : 'eye')}</button><button class="icon-btn" data-act="copy-pass" data-id="${x.id}" aria-label="Copier le mot de passe de ${esc(x.site)}" title="Copier le mot de passe">${icon('copy')}</button></span>` : ''}</div>`;
+  };
+  return `<div><div class="card-head"><h3 class="h-s">Accès</h3><span class="aside">${items.length} accès</span></div>${items.map(row).join('') || empty('Aucun accès enregistré.')}
+    <button class="kadd more" data-act="new-cred" data-id="${c.id}">${icon('plus')}Ajouter un accès</button></div>`;
+}
+function credModal(x, clientId) {
+  modal({ title: x ? 'Accès' : 'Nouvel accès', values: x ? { site: x.site, login: x.login } : {},
+    fields: [{ name: 'site', label: 'Nom du site', required: true, wide: true, placeholder: 'Webflow, Figma, hébergement…' }, { name: 'login', label: 'Identifiant', wide: true },
+      { name: 'password', label: x?.has_password ? 'Mot de passe (laisser vide pour ne pas le changer)' : 'Mot de passe', type: 'password', wide: true }],
+    note: 'Le mot de passe est chiffré sur le serveur et reste masqué jusqu\'au clic sur l\'œil.',
+    onSubmit: async (v) => { await api('credential', { id: x?.id, client_id: clientId, site: v.site, login: v.login, password: v.password }); if (x) delete S.revealed[x.id]; await reload(); },
+    onDelete: x && (async () => { await api('credential_delete', { id: x.id }); delete S.revealed[x.id]; await reload(); }) });
+}
+async function revealPass(id) {
+  if (!Object.prototype.hasOwnProperty.call(S.revealed, id)) S.revealed[id] = (await api('reveal', { id })).password;
+  return S.revealed[id];
+}
+
 function viewClients() {
   const list = D().clients;
   if (!clientById(S.clientId)) S.clientId = list[0]?.id || null;
@@ -260,6 +286,7 @@ function viewClients() {
       <label class="field"><span>Contact facturation</span><input class="input" data-change="client-contact" data-id="${c.id}" value="${esc(c.contact)}" placeholder="À renseigner"></label>
       <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
       ${inv.slice(0, S.limits['c' + c.id] || 6).map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}${inv.length > (S.limits['c' + c.id] || 6) ? `<button class="kadd more" data-act="more-client" data-id="${c.id}">Afficher les ${inv.length} factures</button>` : ''}</div>
+      ${vaultBlock(c)}
       <button class="btn block" data-act="new-invoice" data-id="${c.id}">Nouvelle facture pour ${esc(c.name)}</button></aside>`;
   }
   const billed = list.filter((x) => x.ca > 0).length;
@@ -470,7 +497,7 @@ const ACTIONS = {
   'toggle-opt': (id) => { const o = byId('optimisations', id); return save('optimisations', { id: o.id, done: o.done ? 0 : 1 }); },
   'toggle-task': (id) => { const t = byId('tasks', id); return save('tasks', { id: t.id, col: t.col === 'done' ? 'doing' : 'done' }); },
   'open-client': (id) => { S.clientId = Number(id); },
-  'select-client': (id) => { S.clientId = Number(id); render(); },
+  'select-client': (id) => { S.clientId = Number(id); S.revealed = {}; render(); },
   'new-client': () => clientModal(null),
   'edit-client': (id) => clientModal(byId('clients', id)),
   logo: (id) => pickLogo(Number(id)),
@@ -479,6 +506,10 @@ const ACTIONS = {
   export: exportCsv,
   'export-json': exportJson,
   'tx-filter': (id) => { S.txFilter = id; S.limits.tx = 12; render(); },
+  'new-cred': (id) => credModal(null, Number(id)),
+  'edit-cred': (id) => credModal(byId('credentials', id), null),
+  reveal: async (id) => { id = Number(id); if (Object.prototype.hasOwnProperty.call(S.revealed, id)) delete S.revealed[id]; else await revealPass(id); render(); },
+  'copy-pass': async (id) => { id = Number(id); const had = Object.prototype.hasOwnProperty.call(S.revealed, id); const p = await revealPass(id); if (!had) delete S.revealed[id]; await navigator.clipboard.writeText(p); toast('Mot de passe copié.'); },
   'more-client': (id) => { S.limits['c' + id] = 1000; render(); },
   more: (id, el) => { S.limits[id] += Number(el.dataset.step); render(); },
   'new-tx': () => simpleModal('transactions', 'Nouvelle transaction', TX_FIELDS, null, { date: isoToday() }),
@@ -569,7 +600,7 @@ window.ceteSync = async (payload) => { const r = await api('sync', payload); awa
 window.ceteSyncFromName = async () => { if (!window.name.startsWith('CETE:')) return { error: 'aucune lecture en attente' }; const p = JSON.parse(window.name.slice(5)); window.name = ''; return window.ceteSync(p); };
 window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null;
 
-window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; render(); window.scrollTo(0, 0); } });
+window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; render(); window.scrollTo(0, 0); } });
 
 async function boot() {
   const app = $('#app');

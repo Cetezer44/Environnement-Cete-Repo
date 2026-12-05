@@ -275,3 +275,10 @@ select.input option { background: #161617; color: var(--text-primary); }
 @media (display-mode: standalone) { .sidebar { padding-top: 28px; } }
 
 textarea.input { resize: vertical; min-height: 110px; line-height: 20px; font-size: 13px; }
+
+/* Coffre d'accès */
+.cred { align-items: flex-start; padding-left: 0; padding-right: 0; }
+.cred > .stack { flex: 1; align-items: flex-start; text-align: left; }
+.cred-pass { margin-top: 4px; font: 400 13px/18px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-primary); word-break: break-all; }
+.cred-pass .masked { letter-spacing: 2px; color: var(--text-secondary); }
+.cred-tools { display: flex; gap: 2px; }

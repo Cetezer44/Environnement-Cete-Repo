@@ -100,7 +100,9 @@ if ($route === 'data') {
     $order = ['clients' => 'ca DESC, name', 'invoices' => 'date DESC, id DESC', 'tasks' => 'position, id', 'transactions' => 'date DESC, id',
         'subscriptions' => 'amount DESC', 'optimisations' => 'position, id'];
     foreach ($order as $e => $by) $data[$e] = $pdo->query("SELECT * FROM $e ORDER BY $by")->fetchAll();
-    $numeric = ['id', 'client_id', 'position', 'active', 'done'];
+    // Coffre : jamais le mot de passe dans la liste, seulement s'il existe ; il se dévoile un par un (route reveal).
+    $data['credentials'] = $pdo->query("SELECT id, client_id, site, login, position, CASE WHEN secret IS NULL OR secret = '' THEN 0 ELSE 1 END AS has_password FROM credentials ORDER BY client_id, position, id")->fetchAll();
+    $numeric = ['id', 'client_id', 'position', 'active', 'done', 'has_password'];
     $decimal = ['ca', 'encours', 'amount_ht', 'amount'];
     foreach ($data as &$rows) {
         foreach ($rows as &$r) {
@@ -128,6 +130,40 @@ switch ($route) {
         $st = db()->prepare("SELECT * FROM $entity WHERE id = ?");
         $st->execute([$id]);
         out(['row' => $st->fetch() ?: null]);
+
+    case 'credential': // ajout ou modification d'un accès ; mot de passe vide = inchangé
+        $pdo = db();
+        $id = (int)($in['id'] ?? 0);
+        $site = mb_substr(trim((string)($in['site'] ?? '')), 0, 190);
+        $login = mb_substr(trim((string)($in['login'] ?? '')), 0, 190);
+        $pass = (string)($in['password'] ?? '');
+        if ($site === '') fail(422, 'Indique le nom du site.');
+        if (strlen($pass) > 500) fail(422, 'Mot de passe trop long.');
+        if ($id) {
+            $pdo->prepare('UPDATE credentials SET site = ?, login = ? WHERE id = ?')->execute([$site, $login, $id]);
+            if ($pass !== '') $pdo->prepare('UPDATE credentials SET secret = ? WHERE id = ?')->execute([vault_seal($pass), $id]);
+        } else {
+            $cid = (int)($in['client_id'] ?? 0);
+            $st = $pdo->prepare('SELECT COUNT(*) FROM clients WHERE id = ?');
+            $st->execute([$cid]);
+            if (!$st->fetchColumn()) fail(422, 'Client introuvable.');
+            $pos = $pdo->prepare('SELECT COALESCE(MAX(position), 0) + 1 FROM credentials WHERE client_id = ?');
+            $pos->execute([$cid]);
+            $pdo->prepare('INSERT INTO credentials (client_id, site, login, secret, position) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$cid, $site, $login, $pass === '' ? '' : vault_seal($pass), (int)$pos->fetchColumn()]);
+        }
+        out(['ok' => true]);
+
+    case 'credential_delete':
+        db()->prepare('DELETE FROM credentials WHERE id = ?')->execute([(int)($in['id'] ?? 0)]);
+        out(['ok' => true]);
+
+    case 'reveal': // dévoile un seul mot de passe, à la demande
+        $st = db()->prepare('SELECT secret FROM credentials WHERE id = ?');
+        $st->execute([(int)($in['id'] ?? 0)]);
+        $sealed = $st->fetchColumn();
+        if ($sealed === false) fail(404, 'Accès introuvable.');
+        out(['password' => vault_open($sealed)]);
 
     case 'delete':
         $entity = (string)($in['entity'] ?? '');

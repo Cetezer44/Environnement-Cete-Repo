@@ -40,6 +40,12 @@ await window.ceteSync({
 Le bouton « Mettre à jour depuis Tiime » enregistre une demande, lisible avec `window.ceteSyncRequested()`.
 Statuts de facture : `brouillon`, `a_facturer`, `envoyee`, `payee`, `annulee`.
 
+## Coffre d'accès
+
+Chaque fiche client a une liste d'accès (nom du site, identifiant, mot de passe). Les mots de passe sont chiffrés en base (libsodium) avec une clé `vault_key` générée au premier usage et ajoutée à `config.php` sur le serveur. Ils ne figurent ni dans la liste des données, ni dans les exports : chacun se dévoile à la demande (icône œil) ou se copie.
+
+**Sauvegarde :** sans `config.php`, les mots de passe enregistrés sont illisibles. Garder une copie de ce fichier en lieu sûr.
+
 ## Import et export
 
 Configuration > Compte et sécurité : export JSON complet, import JSON (remplace les listes fournies).
