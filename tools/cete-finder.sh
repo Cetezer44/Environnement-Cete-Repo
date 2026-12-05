@@ -18,9 +18,12 @@ chmod +x "$HOME/.cete/open-dropbox.sh"
 rm -rf "$APP"
 osacompile -o "$APP" -e 'on open location u' -e 'do shell script quoted form of (POSIX path of (path to home folder) & ".cete/open-dropbox.sh") & " " & quoted form of u' -e 'end open location'
 P="$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier studio.cete.finder' "$P"
-/usr/libexec/PlistBuddy -c 'Add :LSUIElement bool true' "$P"
+pb() { /usr/libexec/PlistBuddy -c "$1" "$P" >/dev/null 2>&1 || true; }
+pb 'Delete :CFBundleIdentifier'; pb 'Add :CFBundleIdentifier string studio.cete.finder'
+pb 'Delete :LSUIElement'; pb 'Add :LSUIElement bool true'
+pb 'Delete :CFBundleURLTypes'
 /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes array' -c 'Add :CFBundleURLTypes:0 dict' -c 'Add :CFBundleURLTypes:0:CFBundleURLName string Cete Finder' -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string cete-finder' "$P"
 codesign --force --deep -s - "$APP" 2>/dev/null || true
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
+/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" "$P" | grep -q cete-finder
 echo "Cete Finder installé. Recharge dashboard.cete.studio et clique sur Dropbox dans une fiche client."
