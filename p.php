@@ -78,7 +78,7 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=4"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=5"></head><body>';
 }
 function layout_end(): string
 {
@@ -229,21 +229,78 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
 <?php if ($showArbo || $on('seo')): ?>
   <div class="dark-band">
   <?php if ($showArbo):
-      $lines = array_values(array_filter(explode("\n", str_replace("\r", '', (string)$c['arbo']['tree'])), fn($l) => trim($l) !== '')); ?>
-    <section class="sec wrap arbo" id="arborescence">
-      <div class="arbo-side">
-        <?= $head('Arborescence') ?>
-        <div class="rt"><?= md($c['arbo']['intro'] ?? '') ?></div>
-        <?php if (trim((string)($c['arbo']['note'] ?? '')) !== ''): ?><div class="note rt"><?= md($c['arbo']['note']) ?></div><?php endif; ?>
-      </div>
-      <ol class="tree">
-      <?php foreach ($lines as $l):
+      // Lignes « G1 → Page » ; deux espaces ou « - » en tête = sous-page.
+      $items = [];
+      foreach (explode("\n", str_replace("\r", '', (string)$c['arbo']['tree'])) as $l) {
+          if (trim($l) === '') continue;
           $lvl = preg_match('/^(\s{2,}|\t|-\s|—\s|>\s)/', $l) ? 2 : 1;
           $label = trim(preg_replace('/^(\s+|-\s|—\s|>\s)+/', '', $l));
-          $code = preg_match('/^(G\d+)\s*(→|->|:|-)\s*(.+)$/u', $label, $m) ? [$m[1], $m[3]] : ['', $label]; ?>
-        <li class="lvl<?= $lvl ?>"><?= $code[0] !== '' ? '<b>' . h($code[0]) . '</b>' : '' ?><span><?= h($code[1]) ?></span></li>
+          [$code, $name] = preg_match('/^(G\d+)\s*(→|->|:|-)\s*(.+)$/u', $label, $m) ? [$m[1], $m[3]] : ['', $label];
+          if ($lvl === 2 && $items) $items[count($items) - 1]['subs'][] = [$code, $name];
+          else $items[] = ['code' => $code, 'name' => $name, 'subs' => []];
+      }
+      $codes = [];
+      foreach ($items as $it) { if ($it['code'] !== '') $codes[$it['code']] = 1; foreach ($it['subs'] as $s) if ($s[0] !== '') $codes[$s[0]] = 1; }
+      $nSubs = array_sum(array_map(fn($it) => count($it['subs']), $items));
+      $nMain = count($items);
+      // Racine : la première page si elle n'a pas de sous-pages (page d'accueil).
+      $root = ($items && !$items[0]['subs'] && count($items) > 1) ? array_shift($items) : null;
+      // Répartition sur 3 colonnes : pages avec sous-pages en tête de colonne, puis le reste dans l'ordre.
+      $hgt = fn($it) => 56 + ($it['subs'] ? 20 + 38 * count($it['subs']) : 0);
+      $cols = [[], [], []]; $ch = [0, 0, 0]; $rest = []; $k = 0;
+      foreach ($items as $i => $it) {
+          $it['i'] = $i;
+          if ($it['subs'] && $k < 3) { $cols[$k][] = $it; $ch[$k] += $hgt($it); $k++; } else $rest[] = $it;
+      }
+      $target = (array_sum($ch) + array_sum(array_map(fn($it) => $hgt($it) + 12, $rest))) / 3;
+      $col = 0;
+      foreach ($rest as $it) {
+          $add = $hgt($it) + ($cols[$col] ? 12 : 0);
+          while ($col < 2 && $cols[$col] && $ch[$col] + $add > $target + 34) { $col++; $add = $hgt($it) + ($cols[$col] ? 12 : 0); }
+          $cols[$col][] = $it; $ch[$col] += $add;
+      }
+      $cols = array_values(array_filter($cols));
+      $chip = fn(string $code, string $cls = '') => $code !== '' ? '<b class="chip' . $cls . '">' . h($code) . '</b>' : ''; ?>
+    <section class="sec wrap arbo" id="arborescence">
+      <div class="arbo-head">
+        <div class="arbo-title">
+          <?= $head('Arborescence') ?>
+          <ul class="stats">
+            <?php if ($codes): ?><li><b><?= count($codes) ?></b><span>gabarit<?= count($codes) > 1 ? 's' : '' ?></span></li><?php endif; ?>
+            <li><b><?= $nMain ?></b><span>page<?= $nMain > 1 ? 's' : '' ?> principale<?= $nMain > 1 ? 's' : '' ?></span></li>
+            <?php if ($nSubs): ?><li><b><?= $nSubs ?></b><span>sous-page<?= $nSubs > 1 ? 's' : '' ?></span></li><?php endif; ?>
+          </ul>
+        </div>
+        <div class="arbo-text">
+          <div class="rt"><?= md($c['arbo']['intro'] ?? '') ?></div>
+          <ul class="arbo-legend">
+            <li><i class="sq"></i>Page principale</li>
+            <?php if ($nSubs): ?><li><i class="sq out"></i>Sous-page</li><?php endif; ?>
+            <?php if ($codes): ?><li>G = Gabarit : un modèle de page réutilisable</li><?php endif; ?>
+          </ul>
+          <?php if (trim((string)($c['arbo']['note'] ?? '')) !== ''): ?><div class="note rt"><?= md($c['arbo']['note']) ?></div><?php endif; ?>
+        </div>
+      </div>
+      <?php if ($root): ?>
+      <div class="root">
+        <?= $chip($root['code']) ?><strong><?= h($root['name']) ?></strong><small>Point d'entrée du site</small>
+      </div>
+      <div class="links cols-<?= count($cols) ?>" aria-hidden="true"><i></i></div>
+      <?php endif; ?>
+      <div class="cards">
+      <?php foreach ($cols as $cl): ?>
+        <div class="col">
+        <?php foreach ($cl as $it): ?>
+          <article class="card" data-css="--o:<?= $it['i'] ?>">
+            <header><?= $chip($it['code']) ?><h3><?= h($it['name']) ?></h3><?php if ($it['subs']): ?><small><?= count($it['subs']) ?> sous-page<?= count($it['subs']) > 1 ? 's' : '' ?></small><?php endif; ?></header>
+            <?php if ($it['subs']): ?>
+            <ul><?php foreach ($it['subs'] as [$sc, $sn]) echo '<li>' . $chip($sc, ' out') . '<span>' . h($sn) . '</span></li>'; ?></ul>
+            <?php endif; ?>
+          </article>
+        <?php endforeach; ?>
+        </div>
       <?php endforeach; ?>
-      </ol>
+      </div>
     </section>
   <?php endif; ?>
   <?php if ($on('seo')): ?>
