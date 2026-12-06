@@ -78,11 +78,11 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=8"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=9"></head><body>';
 }
 function layout_end(): string
 {
-    return '<script src="/assets/proposal.js?v=3" defer></script></body></html>';
+    return '<script src="/assets/proposal.js?v=4" defer></script></body></html>';
 }
 
 // ---------- Accès ----------
@@ -198,7 +198,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
   <div class="links"><?php foreach ($sections as [$a, $l]) echo '<a href="#' . $a . '">' . h($l) . '</a>'; ?></div>
 </nav>
 <main id="top">
-  <section class="hero">
+  <section class="hero" data-theme="light">
     <div class="cover<?= $p['cover'] ? '' : ' empty' ?>"><?php if ($p['cover']): ?><img src="<?= $img('cover') ?>" alt="" fetchpriority="high"><?php endif; ?></div>
     <div class="wrap hero-text<?= $showLogo ? ' has-logo' : '' ?>">
       <?php if ($showLogo): ?><div class="client-logo"><img src="<?= $img('logo') ?>" alt="<?= h($p['name']) ?>"></div><?php endif; ?>
@@ -211,7 +211,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
   </section>
 
 <?php if ($on('projet')): ?>
-  <section class="sec wrap" id="projet">
+  <section class="sec wrap" id="projet" data-theme="light">
     <?= $head('Le projet') ?>
     <?php if (trim((string)($c['intro'] ?? '')) !== ''): ?><div class="intro rt"><?= md($c['intro']) ?></div><?php endif; ?>
     <?php foreach ((array)($c['blocks'] ?? []) as $b): ?>
@@ -231,7 +231,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
 <?php endif; ?>
 
 <?php if ($showArbo || $on('seo') || $showBanner): ?>
-  <div class="dark-band">
+  <div class="dark-band" data-theme="dark">
   <?php if ($showArbo):
       // Lignes « G1 → Page » ; deux espaces ou « - » en tête = sous-page.
       $items = [];
@@ -323,7 +323,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
     $total = 1;
     foreach ($phases as $ph) $total = max($total, (int)($ph['start'] ?? 1) + max(1, (int)($ph['weeks'] ?? 1)) - 1);
     $start = (string)($c['planning']['start'] ?? ''); ?>
-  <section class="sec wrap" id="planning">
+  <section class="sec wrap" id="planning" data-theme="light">
     <?= $head('Le rétroplanning') ?>
     <div class="panel">
       <div class="rt"><?= md($c['planning']['intro'] ?? '') ?></div>
@@ -359,7 +359,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
     $num = fn($x) => rtrim(rtrim(number_format((float)$x, 2, ',', ''), '0'), ',');
     $cgvUrl = safe_href((string)(($c['cgv']['url'] ?? '') ?: $ct['cgv_url']));
     $pdf = safe_href((string)($dv['pdf_url'] ?? '')); ?>
-  <section class="sec wrap" id="devis">
+  <section class="sec wrap" id="devis" data-theme="light">
     <?= $head('Proposition tarifaire et CGV') ?>
     <?php if (trim((string)($dv['intro'] ?? '')) !== ''): ?><div class="rt rt-wide"><?= md($dv['intro']) ?></div><?php endif; ?>
     <article class="quote">
@@ -395,7 +395,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
   </section>
 <?php endif; ?>
 
-  <footer class="contact" id="contact">
+  <footer class="contact" id="contact" data-theme="dark">
     <div class="wrap">
       <div class="contact-card">
         <h2>Contacter Cété Studio.</h2>

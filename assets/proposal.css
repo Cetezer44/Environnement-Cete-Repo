@@ -269,5 +269,15 @@ img { display: block; max-width: 100%; }
   .foot nav { gap: 4px 14px; }
   .foot nav a { font-size: 12px; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
-@media print { .topnav, .preview-flag { display: none; } .dark-band, .contact, .cgv { background: #fff; color: #000; } }
+/* Défilement : apparition des éléments et fond qui passe du blanc au noir (classes posées par proposal.js, page lisible sans JS) */
+html.fx body { transition: background-color .7s cubic-bezier(.4, 0, .2, 1); }
+html.fx.is-dark body { background: var(--ink); }
+html.fx .dark-band, html.fx .contact { background: transparent; }
+html.fx [data-theme] { transition: opacity .7s cubic-bezier(.4, 0, .2, 1); }
+html.fx.is-dark [data-theme="light"], html.fx:not(.is-dark) [data-theme="dark"] { opacity: .12; }
+html.fx [data-rv] { opacity: 0; transform: translate3d(0, 32px, 0);
+  transition: opacity .9s cubic-bezier(.22, 1, .36, 1) var(--d, 0ms), transform 1s cubic-bezier(.22, 1, .36, 1) var(--d, 0ms); }
+html.fx [data-rv].in { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } html.fx [data-rv] { opacity: 1; transform: none; } }
+@media print { [data-rv], [data-theme] { opacity: 1 !important; transform: none !important; } body { background: #fff !important; } .topnav, .preview-flag { display: none; } .dark-band, .contact, .cgv { background: #fff; color: #000; } }
