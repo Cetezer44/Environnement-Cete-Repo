@@ -165,7 +165,7 @@ function viewSetup() {
 }
 
 // ---------- Écrans de l'application ----------
-const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propositions prospects', 'present'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propales', 'present'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();

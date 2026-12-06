@@ -114,7 +114,7 @@ window.CeteProposals = (() => {
             <span class="cred-tools">${p.status === 'published' ? `<button class="icon-btn" data-act="pf-copy-link" data-id="${p.id}" title="Copier le lien" aria-label="Copier le lien de ${esc(p.name)}">${ctx.icon('copy')}</button>` : ''}
               <a class="icon-btn" href="/p/${esc(p.slug)}" target="_blank" rel="noopener" title="${p.status === 'published' ? 'Ouvrir la page' : 'Aperçu'}" aria-label="Ouvrir la page de ${esc(p.name)}">${ctx.icon('arrow-out')}</a></span></div></div></article>`;
     };
-    return ctx.topbar('Propositions prospects', `${all.length} proposition${all.length > 1 ? 's' : ''} · ${pub} en ligne`,
+    return ctx.topbar('Propales', `${all.length} proposition${all.length > 1 ? 's' : ''} · ${pub} en ligne`,
       `<button class="btn secondary" data-act="pf-settings">Coordonnées et CGV</button><button class="btn" data-act="pf-new">Nouvelle proposition</button>`)
       + `<div class="pf-grid">${all.map(item).join('')}<button class="pf-add" data-act="pf-new">${ctx.icon('plus')}<span class="label-m">Nouvelle proposition</span><span class="caption">Identité visuelle, site Webflow ou Shopify, référencement</span></button></div>`;
   }
