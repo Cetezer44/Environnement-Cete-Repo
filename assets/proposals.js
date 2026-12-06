@@ -152,7 +152,7 @@ window.CeteProposals = (() => {
       <div class="acts-row">${live.status === 'published' ? `<button type="button" class="btn small" data-act="pf-copy-message">${ctx.icon('mail')}Copier le message pour le client</button><button type="button" class="btn secondary small" data-act="pf-publish" data-id="0">Dépublier</button>` : `<button type="button" class="btn small" data-act="pf-publish" data-id="1">Publier la page</button>`}
         <button type="button" class="btn ghost small" data-act="pf-duplicate">Dupliquer</button><button type="button" class="btn danger small" data-act="pf-delete">Supprimer</button></div>`);
 
-    const imgField = (k, label, help) => `<div class="field pf-img"><span>${label}</span><div class="pf-img-box ${k}">${live[k] ? `<img src="${esc(imgUrl(live, k))}" alt="">` : `<span class="caption">${help}</span>`}</div>
+    const imgField = (k, label, help) => `<div class="field pf-img"><span>${label}</span><div class="pf-img-box pf-${k}-box">${live[k] ? `<img src="${esc(imgUrl(live, k))}" alt="">` : `<span class="caption">${help}</span>`}</div>
       <div class="acts-row"><button type="button" class="btn secondary small" data-act="pf-image" data-id="${k}">${live[k] ? 'Remplacer' : 'Choisir une image'}</button>${live[k] ? `<button type="button" class="btn ghost small" data-act="pf-image-remove" data-id="${k}">Retirer</button>` : ''}</div></div>`;
     const head = card('entete', 'En-tête', `<div class="form-grid">
         ${inp('name', 'Nom du prospect (titre de la page)', { ph: 'Tissus du Renard' })}${inp('content.year', 'Année', { ph: '2027' })}
