@@ -165,7 +165,7 @@ function viewSetup() {
 }
 
 // ---------- Écrans de l'application ----------
-const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propales', 'present'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propales', 'present'], ['cms', 'CMS', 'globe'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();
@@ -642,7 +642,7 @@ function docNumModal(n, docId) {
 async function docReveal(id) { const r = await api('doc_reveal', { id }); return r.value; }
 
 // ---------- Rendu ----------
-const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), propositions: () => PROPS.view(), perso: viewPerso, configuration: viewConfig };
+const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), propositions: () => PROPS.view(), cms: () => SITE.view(), perso: viewPerso, configuration: viewConfig };
 function render() {
   const app = $('#app');
   const focusKey = document.activeElement?.dataset?.change;
@@ -652,6 +652,7 @@ function render() {
   if (route() === 'calendrier') CAL.after(app);
   if (route() === 'perso') persoAfter(app);
   if (route() === 'propositions') PROPS.after(app);
+  if (route() === 'cms') SITE.after(app);
   if (S.newTaskCol) $('.knew input[name=title]')?.focus();
   else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
 }
@@ -850,7 +851,7 @@ const ACTIONS = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act] || PROPS.actions[el.dataset.act];
+  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act] || PROPS.actions[el.dataset.act] || SITE.actions[el.dataset.act];
   if (!act) return;
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
@@ -928,6 +929,8 @@ const CAL = window.CeteCalendar;
 CAL.init({ S, api, esc, icon, empty, topbar, render, route, modal, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
 const PROPS = window.CeteProposals;
 PROPS.init({ S, api, apiUpload, esc, icon, empty, topbar, render, modal, toast, guard, badge, isoToday, D: () => D() });
+const SITE = window.CeteSite;
+SITE.init({ S, api, apiUpload, esc, icon, empty, topbar, render, modal, toast, guard, D: () => D(), reload });
 
 window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; S.docRevealed = {}; S.showDocs = true; render(); window.scrollTo(0, 0); } });
 

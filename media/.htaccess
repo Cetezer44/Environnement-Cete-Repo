@@ -1,0 +1,9 @@
+# Images publiques du site cete.studio (CMS) : fichiers servis tels quels, aucun script exécuté.
+Options -Indexes
+<FilesMatch "\.(php\d?|phtml|phar|cgi|pl|py|sh|html?|svg)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_headers.c>
+  Header always set Cross-Origin-Resource-Policy "cross-origin"
+  Header set Cache-Control "public, max-age=2592000"
+</IfModule>

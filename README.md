@@ -78,3 +78,11 @@ Page « Propales » (propositions prospects) : pages de présentation d'un proje
 ## Calendrier (Google Agenda)
 
 Page « Calendrier » : vues jour, 3 jours, semaine et mois (raccourcis ← → T, J 3 S M, N pour un nouvel événement). Connexion par l'API Google Calendar (projet Google Cloud « environnement-cete », client OAuth « Dashboard Cete », URI de redirection `https://dashboard.cete.studio/api/oauth.php`) : Configuration › Google Agenda. Le secret client et le jeton de rafraîchissement sont chiffrés par le coffre. Création, modification, suppression, glisser-déposer et redimensionnement dans la grille.
+
+## CMS du site cete.studio
+
+Page « CMS » : contenu de la page d'accueil de cete.studio, en ligne sur le site en moins d'une minute.
+
+- **Slider** : projets (nom, prestations séparées par des virgules, année, lien du site client, image de fond), ordre par glisser-déposer (le slider défile dans cet ordre, en boucle), interrupteur visible / masqué, aperçu à droite. Les images sont réduites à 2400 px dans le navigateur et rangées dans `media/site/` (publiques, ignorées par Git). À la création de la table, les 4 projets de la maquette sont repris depuis `assets/cete-home/img/`.
+- **Contact & réseaux** : titre, e-mail et téléphone de la modale contact, mention du pied de page, liens des réseaux (8 au plus, dans l'ordre affiché).
+- **Flux public** : `api/public.php` (GET, lecture seule, sans session) renvoie les projets visibles, le contact et les réseaux. CORS limité à `https://cete.studio` et `https://www.cete.studio`, cache 60 s. Si le flux ne répond pas, la home garde son contenu de secours.

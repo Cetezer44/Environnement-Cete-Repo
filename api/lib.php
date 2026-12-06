@@ -14,7 +14,7 @@ const ENTITIES = [
     'subscriptions' => ['name', 'usage_label', 'amount', 'active'],
     'optimisations' => ['position', 'title', 'detail', 'gain', 'done'],
 ];
-const SETTING_KEYS = ['company', 'billing', 'connections', 'notifications', 'snapshot', 'sync_request', 'proposals'];
+const SETTING_KEYS = ['company', 'billing', 'connections', 'notifications', 'snapshot', 'sync_request', 'proposals', 'site'];
 
 function config(): ?array
 {
@@ -84,7 +84,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -113,6 +113,7 @@ function migrate(PDO $pdo): void
     }
     if ($v < 8 && function_exists('docs_schema')) docs_schema($pdo); // espace personnel : documents chiffrés, numéros (v7), catégories (v8)
     if ($v < 10 && function_exists('props_schema')) props_schema($pdo); // propositions prospects (v10 : bandeau image)
+    if ($v < 11 && function_exists('site_schema')) site_schema($pdo); // CMS du site cete.studio : projets du slider
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 
