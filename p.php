@@ -82,12 +82,17 @@ function layout_start(string $title): string
 }
 function layout_end(): string
 {
-    return '<script src="/assets/bg.js?v=3" defer></script><script src="/assets/proposal.js?v=1" defer></script></body></html>';
+    return '<script src="/assets/bg.js?v=4" defer></script><script src="/assets/proposal.js?v=1" defer></script></body></html>';
 }
 
 // ---------- Accès ----------
 if (!config()) page_error(404, 'Page introuvable', 'Cette proposition n\'existe pas ou n\'est plus en ligne.');
 $slug = (string)($_GET['s'] ?? '');
+// Repli si l'hébergement transmet /p/<adresse> sans le paramètre (négociation de contenu Apache) : l'adresse est lue dans l'URL.
+if ($slug === '' && preg_match('#/p(?:\.php)?/([a-z0-9-]+)(?:/(cover|logo))?/?(?:\?|$)#', (string)($_SERVER['REQUEST_URI'] ?? ''), $m)) {
+    $slug = $m[1];
+    if (!empty($m[2])) $_GET['img'] = $m[2];
+}
 if (!preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/', $slug)) page_error(404, 'Page introuvable', 'Cette proposition n\'existe pas ou n\'est plus en ligne.');
 $pdo = db();
 $st = $pdo->prepare('SELECT * FROM proposals WHERE slug = ?');
