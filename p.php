@@ -78,7 +78,7 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=6"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=7"></head><body>';
 }
 function layout_end(): string
 {
@@ -288,7 +288,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
       <div class="root">
         <?= $chip($root['code']) ?><strong><?= h($root['name']) ?></strong><small>Point d'entrée du site</small>
       </div>
-      <div class="links cols-<?= count($cols) ?>" aria-hidden="true"><i></i></div>
+      <div class="arbo-links cols-<?= count($cols) ?>" aria-hidden="true"><i></i></div>
       <?php endif; ?>
       <div class="cards">
       <?php foreach ($cols as $cl): ?>

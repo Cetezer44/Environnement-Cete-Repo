@@ -115,14 +115,14 @@ img { display: block; max-width: 100%; }
 .root { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border: 1px solid rgba(242, 238, 232, .14); border-radius: 12px; }
 .root strong { flex: 1; font: 500 16px/22px var(--font); color: var(--ivory); }
 .root small { font: 400 12px/16px var(--font); color: rgba(242, 238, 232, .7); }
-.links { position: relative; height: 100px; }
-.links::before { content: ""; position: absolute; left: 50%; top: 0; width: 1px; height: 50px; background: var(--lvl1-code); }
-.links i { position: absolute; top: 50px; bottom: 0; left: calc((100% - 32px) / 6); right: calc((100% - 32px) / 6); border: 1px solid var(--lvl1-code); border-bottom: 0; }
-.links i::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--lvl1-code); }
-.links.cols-2 i { left: calc((100% - 16px) / 4); right: calc((100% - 16px) / 4); }
-.links.cols-2 i::after { display: none; }
-.links.cols-1 i { display: none; }
-.links.cols-1::before { height: 100%; }
+.arbo-links { position: relative; height: 100px; }
+.arbo-links::before { content: ""; position: absolute; left: 50%; top: 0; width: 1px; height: 50px; background: var(--lvl1-code); }
+.arbo-links i { position: absolute; top: 50px; bottom: 0; left: calc((100% - 32px) / 6); right: calc((100% - 32px) / 6); border: 1px solid var(--lvl1-code); border-bottom: 0; }
+.arbo-links i::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--lvl1-code); }
+.arbo-links.cols-2 i { left: calc((100% - 16px) / 4); right: calc((100% - 16px) / 4); }
+.arbo-links.cols-2 i::after { display: none; }
+.arbo-links.cols-1 i { display: none; }
+.arbo-links.cols-1::before { height: 100%; }
 .cards { display: flex; gap: 16px; align-items: flex-start; }
 .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .card { border: 1px solid rgba(242, 238, 232, .12); border-radius: 12px; overflow: hidden; }
@@ -195,9 +195,9 @@ img { display: block; max-width: 100%; }
 /* Arborescence : cartes empilées dans l'ordre du plan */
 @media (max-width: 900px) {
   .root small { display: none; }
-  .links { height: 24px; }
-  .links::before { left: 37px; height: 100%; }
-  .links i { display: none; }
+  .arbo-links { height: 24px; }
+  .arbo-links::before { left: 37px; height: 100%; }
+  .arbo-links i { display: none; }
   .cards { flex-direction: column; align-items: stretch; gap: 10px; }
   .col { display: contents; }
   .card { order: var(--o); }
