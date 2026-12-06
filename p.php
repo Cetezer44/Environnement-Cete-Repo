@@ -78,7 +78,7 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=10"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=11"></head><body>';
 }
 function layout_end(): string
 {
@@ -330,7 +330,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
       <div class="gantt">
         <div class="g-weeks" aria-hidden="true"><?php for ($w = 1; $w <= $total; $w++) echo '<i>S' . $w . '</i>'; ?></div>
         <?php foreach ($phases as $i => $ph): $s = max(1, (int)($ph['start'] ?? 1)); $d = max(1, (int)($ph['weeks'] ?? 1)); ?>
-        <div class="g-track"><i class="g-bar" data-css="--s:<?= ($s - 1) / $total * 100 ?>%;--w:<?= $d / $total * 100 ?>%;--c:<?= PHASE_COLORS[$i % count(PHASE_COLORS)] ?>" title="<?= h($ph['label']) ?>"></i></div>
+        <div class="g-track"><i class="g-bar" data-css="--s:<?= ($s - 1) / $total * 100 ?>%;--w:<?= $d / $total * 100 ?>%;--c:<?= PHASE_COLORS[$i % count(PHASE_COLORS)] ?>;--i:<?= $i ?>" title="<?= h($ph['label']) ?>"></i></div>
         <?php endforeach; ?>
       </div>
       <ul class="legend">

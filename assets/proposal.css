@@ -287,6 +287,12 @@ html.fx [data-rv] { opacity: 0; transform: translate3d(0, 32px, 0);
   transition: opacity .9s cubic-bezier(.22, 1, .36, 1) var(--d, 0ms), transform 1s cubic-bezier(.22, 1, .36, 1) var(--d, 0ms),
     color .7s cubic-bezier(.4, 0, .2, 1), background-color .7s cubic-bezier(.4, 0, .2, 1), border-color .7s cubic-bezier(.4, 0, .2, 1); }
 html.fx [data-rv].in { opacity: 1; transform: none; }
+/* Rétroplanning : chaque jauge se remplit de gauche à droite quand le panneau apparaît, l'une après l'autre */
+html.fx .panel[data-rv] .g-bar { width: 0; transition: width 1.1s cubic-bezier(.65, 0, .35, 1) calc(350ms + var(--i, 0) * 180ms); }
+html.fx .panel[data-rv].in .g-bar { width: var(--w, 10%); }
+/* CGV sur fond noir : carte anthracite discrète plutôt qu'inversée en clair */
+html.fx.is-dark .cgv { --ink: #1c1c1f; --ivory: #f2eee8; --ink-3: #aba49b; --lt: 242, 238, 232; border: 1px solid rgba(242, 238, 232, .08); }
+html.fx .cgv { border: 1px solid transparent; }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } html.fx [data-rv] { opacity: 1; transform: none; } }
 @media print { [data-rv], [data-theme] { opacity: 1 !important; transform: none !important; } body { background: #fff !important; } .topnav, .preview-flag { display: none; } .dark-band, .contact, .cgv { background: #fff; color: #000; } }
