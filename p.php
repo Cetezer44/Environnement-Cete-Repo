@@ -78,7 +78,7 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=11"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=12"></head><body>';
 }
 function layout_end(): string
 {
@@ -407,8 +407,8 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
         </div>
       </div>
       <div class="foot">
-        <?= CETE_LOGO ?>
-        <nav aria-label="Cété Studio"><?php foreach ([['website', 'Cété Studio'], ['linkedin', 'LinkedIn'], ['instagram', 'Instagram']] as [$k, $l]) if (safe_href($ct[$k])) echo '<a href="' . h(safe_href($ct[$k])) . '" target="_blank" rel="noopener noreferrer">' . $l . '</a>'; ?></nav>
+        <?= safe_href($ct['website']) ? '<a class="foot-logo" href="' . h(safe_href($ct['website'])) . '" target="_blank" rel="noopener noreferrer" aria-label="Site de Cété Studio">' . CETE_LOGO . '</a>' : CETE_LOGO ?>
+        <nav aria-label="Réseaux de Cété Studio"><?php foreach ([['linkedin', 'LinkedIn'], ['instagram', 'Instagram']] as [$k, $l]) if (safe_href($ct[$k])) echo '<a href="' . h(safe_href($ct[$k])) . '" target="_blank" rel="noopener noreferrer">' . $l . '</a>'; ?></nav>
       </div>
     </div>
   </footer>
