@@ -14,7 +14,7 @@ const ENTITIES = [
     'subscriptions' => ['name', 'usage_label', 'amount', 'active'],
     'optimisations' => ['position', 'title', 'detail', 'gain', 'done'],
 ];
-const SETTING_KEYS = ['company', 'billing', 'connections', 'notifications', 'snapshot', 'sync_request'];
+const SETTING_KEYS = ['company', 'billing', 'connections', 'notifications', 'snapshot', 'sync_request', 'proposals'];
 
 function config(): ?array
 {
@@ -84,7 +84,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -112,6 +112,7 @@ function migrate(PDO $pdo): void
         foreach (schema(($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? 'sqlite' : 'mysql') as $sql) if (str_contains($sql, 'TABLE IF NOT EXISTS contacts')) $pdo->exec($sql);
     }
     if ($v < 8 && function_exists('docs_schema')) docs_schema($pdo); // espace personnel : documents chiffrés, numéros (v7), catégories (v8)
+    if ($v < 9 && function_exists('props_schema')) props_schema($pdo); // propositions prospects
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 

@@ -65,6 +65,16 @@ Le bouton Dropbox d'une fiche client envoie un lien `cete-finder://open/<chemin>
 
 ⌥-clic sur le bouton ouvre la version web de Dropbox.
 
+## Propositions prospects
+
+Page « Propositions prospects » : pages de présentation d'un projet (identité visuelle, site Webflow, Shopify, référencement) sur le modèle des pages « projets clients » de cete.studio, aux couleurs de l'outil. À la création, les sections sont pré-remplies selon les prestations cochées : le projet (blocs et points), l'arborescence (gabarits), le référencement, le rétroplanning (étapes en semaines, dates si une date de démarrage est indiquée), le devis (lignes, TVA, acompte, lien PDF) et les CGV, puis le contact. Enregistrement automatique.
+
+- Publication sur `https://dashboard.cete.studio/p/<adresse>` (réécriture `.htaccess` vers `p.php`, rendu côté serveur). Un brouillon n'est visible que connecté à l'outil (aperçu).
+- Mot de passe facultatif, chiffré par le coffre (il peut être recopié dans le message au client). Une fois saisi, il reste valable 30 jours sur l'appareil du client (cookie signé). 10 essais par 15 minutes.
+- Couverture et logo : `private/proposals/` (hors web), servis par `p.php` aux seuls visiteurs autorisés. La couverture est réduite à 2400 px dans le navigateur.
+- Coordonnées, réseaux et lien des CGV communs : bouton « Coordonnées et CGV ».
+- Texte : `**gras**`, `*italique*`, `[texte](https://lien)`, `- ` en début de ligne pour une liste.
+
 ## Calendrier (Google Agenda)
 
 Page « Calendrier » : vues jour, 3 jours, semaine et mois (raccourcis ← → T, J 3 S M, N pour un nouvel événement). Connexion par l'API Google Calendar (projet Google Cloud « environnement-cete », client OAuth « Dashboard Cete », URI de redirection `https://dashboard.cete.studio/api/oauth.php`) : Configuration › Google Agenda. Le secret client et le jeton de rafraîchissement sont chiffrés par le coffre. Création, modification, suppression, glisser-déposer et redimensionnement dans la grille.

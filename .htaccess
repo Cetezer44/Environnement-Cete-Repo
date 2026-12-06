@@ -10,10 +10,14 @@ RewriteCond %{HTTP:X-Forwarded-Proto} !https
 RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1) [NC]
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
+# Propositions prospects : /p/<adresse> (page) et /p/<adresse>/cover|logo (images), servies par p.php
+RewriteRule ^p/([a-z0-9-]+)/?$ p.php?s=$1 [L,QSA]
+RewriteRule ^p/([a-z0-9-]+)/(cover|logo)$ p.php?s=$1&img=$2 [L,QSA]
+
 # Rien de ce qui n'est pas destiné au navigateur n'est servi : dépôt Git, configuration, sources de l'API
 RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule (^|/)\. - [F,L]
-RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|api/google\.php|api/documents\.php)$ - [F,L]
+RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|api/google\.php|api/documents\.php|api/proposals\.php)$ - [F,L]
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"

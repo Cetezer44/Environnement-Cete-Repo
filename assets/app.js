@@ -51,6 +51,8 @@ const ICONS = {
   phone: 'M5 2.5H8L9.5 6.5L7.5 8C8.4 9.9 10.1 11.6 12 12.5L13.5 10.5L17.5 12V15C17.5 16.4 16.4 17.5 15 17.5C8.1 17.5 2.5 11.9 2.5 5C2.5 3.6 3.6 2.5 5 2.5Z',
   mail: 'M2.5 4.5H17.5V15.5H2.5V4.5ZM2.5 5L10 11L17.5 5',
   search: 'M3 8.5a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0ZM12.5 12.5L17 17',
+  trash: 'M4 6H16M8 6V4H12V6M5.5 6L6.5 17H13.5L14.5 6M8.5 9V14M11.5 9V14',
+  present: 'M3 3H17V13H3V3ZM10 13V17M7 17H13M6 6.5H11M6 9.5H14',
   'eye-off': 'M2 10C3.8 6.5 6.6 4.5 10 4.5S16.2 6.5 18 10C16.2 13.5 13.4 15.5 10 15.5S3.8 13.5 2 10ZM7.5 10a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0ZM3.5 3.5L16.5 16.5',
 };
 const icon = (name) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
@@ -163,7 +165,7 @@ function viewSetup() {
 }
 
 // ---------- Écrans de l'application ----------
-const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propositions prospects', 'present'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();
@@ -640,7 +642,7 @@ function docNumModal(n, docId) {
 async function docReveal(id) { const r = await api('doc_reveal', { id }); return r.value; }
 
 // ---------- Rendu ----------
-const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), perso: viewPerso, configuration: viewConfig };
+const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), propositions: () => PROPS.view(), perso: viewPerso, configuration: viewConfig };
 function render() {
   const app = $('#app');
   const focusKey = document.activeElement?.dataset?.change;
@@ -649,6 +651,7 @@ function render() {
   document.title = `${NAV.find((n) => n[0] === route())[1]} — Cété`;
   if (route() === 'calendrier') CAL.after(app);
   if (route() === 'perso') persoAfter(app);
+  if (route() === 'propositions') PROPS.after(app);
   if (S.newTaskCol) $('.knew input[name=title]')?.focus();
   else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
 }
@@ -847,7 +850,7 @@ const ACTIONS = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act];
+  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act] || PROPS.actions[el.dataset.act];
   if (!act) return;
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
@@ -923,6 +926,8 @@ window.ceteSyncRequested = () => D()?.settings.sync_request?.requestedAt || null
 
 const CAL = window.CeteCalendar;
 CAL.init({ S, api, esc, icon, empty, topbar, render, route, modal, toast, isoToday, applyDynamicStyles, D: () => D(), MONTHS, MONTHS_SHORT });
+const PROPS = window.CeteProposals;
+PROPS.init({ S, api, apiUpload, esc, icon, empty, topbar, render, modal, toast, guard, badge, isoToday, D: () => D() });
 
 window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; S.docRevealed = {}; S.showDocs = true; render(); window.scrollTo(0, 0); } });
 

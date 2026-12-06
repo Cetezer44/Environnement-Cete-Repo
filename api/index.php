@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/lib.php';
 require __DIR__ . '/google.php';
 require __DIR__ . '/documents.php';
+require __DIR__ . '/proposals.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('[cete] ' . $e->getMessage());
@@ -31,9 +32,9 @@ if ($route === 'status') {
 
 if ($method !== 'POST' && !in_array($route, ['data', 'doc_file'], true)) fail(405, 'Méthode non autorisée.');
 // Les écritures n'acceptent que du JSON envoyé par l'application elle-même.
-// Seule exception : l'envoi d'un document de l'espace personnel (multipart), toujours protégé par le jeton X-CSRF.
+// Seules exceptions : l'envoi d'un document de l'espace personnel ou d'une image de proposition (multipart), toujours protégé par le jeton X-CSRF.
 $ctype = (string)($_SERVER['CONTENT_TYPE'] ?? '');
-$upload = $route === 'doc_upload' && str_starts_with($ctype, 'multipart/form-data');
+$upload = in_array($route, ['doc_upload', 'prop_upload'], true) && str_starts_with($ctype, 'multipart/form-data');
 if ($method === 'POST' && !$upload && !str_starts_with($ctype, 'application/json')) fail(415, 'Format non accepté.');
 
 if ($route === 'setup') {
@@ -56,6 +57,8 @@ if ($route === 'setup') {
         fail(422, 'Connexion à la base impossible. Vérifie le serveur, le nom de la base, l\'utilisateur et le mot de passe.');
     }
     foreach (schema($db['driver']) as $sql) $pdo->exec($sql);
+    docs_schema($pdo); // tables des modules, sinon absentes d'une installation neuve (la version du schéma est posée juste après)
+    props_schema($pdo);
     if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() > 0) fail(409, 'Cette base contient déjà un compte. Utilise une base vide.');
     $pdo->prepare('INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)')->execute([$email, $name, password_hash($pass, PASSWORD_DEFAULT)]);
     foreach (default_settings($email) as $k => $v) setting_set($k, $v, $pdo);
@@ -128,6 +131,8 @@ if ($route === 'data') {
     foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
     $data['google'] = g_public(); // sans secret ni jeton
     $data += docs_public($pdo); // espace personnel : jamais les numéros
+    $data += props_public($pdo); // propositions : jamais les mots de passe
+    $data['settings']['proposals'] = ($data['settings']['proposals'] ?? []) + props_defaults();
     out($data);
 }
 
@@ -224,6 +229,26 @@ switch ($route) {
         doc_delete(db(), (int)($in['id'] ?? 0));
         out(['ok' => true]);
 
+    case 'prop_save':
+        out(prop_save(db(), $in));
+
+    case 'prop_publish':
+        out(prop_publish(db(), (int)($in['id'] ?? 0), !empty($in['on'])));
+
+    case 'prop_upload':
+        if (!$upload) fail(415, 'Envoi de fichier attendu.');
+        out(prop_upload(db()));
+
+    case 'prop_reveal':
+        out(['value' => prop_reveal(db(), (int)($in['id'] ?? 0))]);
+
+    case 'prop_duplicate':
+        out(prop_duplicate(db(), (int)($in['id'] ?? 0), (string)($in['name'] ?? '')));
+
+    case 'prop_delete':
+        prop_delete(db(), (int)($in['id'] ?? 0));
+        out(['ok' => true]);
+
     case 'event_save':
         out(g_event_save($in));
 
@@ -256,7 +281,7 @@ switch ($route) {
 
     case 'settings':
         $k = (string)($in['k'] ?? '');
-        if (!in_array($k, ['company', 'billing', 'connections', 'notifications'], true) || !is_array($in['v'] ?? null)) fail(422, 'Requête invalide.');
+        if (!in_array($k, ['company', 'billing', 'connections', 'notifications', 'proposals'], true) || !is_array($in['v'] ?? null)) fail(422, 'Requête invalide.');
         setting_set($k, $in['v']);
         out(['ok' => true]);
 
