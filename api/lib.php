@@ -84,7 +84,7 @@ function db(): PDO
     return $pdo;
 }
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /** Met la base au niveau du code (une requête de contrôle par appel, les modifications ne passent qu'une fois). */
 function migrate(PDO $pdo): void
@@ -112,7 +112,7 @@ function migrate(PDO $pdo): void
         foreach (schema(($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') ? 'sqlite' : 'mysql') as $sql) if (str_contains($sql, 'TABLE IF NOT EXISTS contacts')) $pdo->exec($sql);
     }
     if ($v < 8 && function_exists('docs_schema')) docs_schema($pdo); // espace personnel : documents chiffrés, numéros (v7), catégories (v8)
-    if ($v < 9 && function_exists('props_schema')) props_schema($pdo); // propositions prospects
+    if ($v < 10 && function_exists('props_schema')) props_schema($pdo); // propositions prospects (v10 : bandeau image)
     setting_set('schema_version', SCHEMA_VERSION, $pdo);
 }
 

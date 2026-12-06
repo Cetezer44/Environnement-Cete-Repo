@@ -4,6 +4,25 @@
   document.querySelectorAll('[data-css]').forEach((el) => {
     el.dataset.css.split(';').forEach((d) => { const i = d.indexOf(':'); if (i > 0) el.style.setProperty(d.slice(0, i).trim(), d.slice(i + 1).trim()); });
   });
+  // Bandeau image : l'image glisse plus lentement que la page (±15 % de la hauteur du bandeau). Désactivé si l'animation est réduite.
+  const par = [...document.querySelectorAll('[data-parallax]')];
+  if (par.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    let ticking = false;
+    const move = () => {
+      ticking = false;
+      const vh = window.innerHeight;
+      par.forEach((img) => {
+        const r = img.parentElement.getBoundingClientRect();
+        if (r.bottom < -100 || r.top > vh + 100) return;
+        const p = (r.top + r.height / 2 - vh / 2) / (vh / 2 + r.height / 2); // -1 (en haut) → 1 (en bas)
+        img.style.setProperty('--py', (-p * r.height * 0.15).toFixed(1) + 'px');
+      });
+    };
+    const req = () => { if (!ticking) { ticking = true; requestAnimationFrame(move); } };
+    window.addEventListener('scroll', req, { passive: true });
+    window.addEventListener('resize', req);
+    move();
+  }
   const links = [...document.querySelectorAll('.topnav .links a')];
   const secs = links.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);
   if (!secs.length) return;

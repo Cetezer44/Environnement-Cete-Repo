@@ -472,6 +472,9 @@ body.cal-selecting, body.cal-selecting * { cursor: ns-resize !important; user-se
 .pf-img-box.pf-logo-box { aspect-ratio: 16 / 9; background: var(--glass-strong); }
 .pf-img-box.pf-logo-box img { width: 72%; height: 72%; object-fit: contain; } /* classe propre : « .logo » est déjà celle du logo Cété (18 px de haut) et écrasait le cadre */
 .pf-img .acts-row { margin-top: 0; }
+.pf-img-box.pf-banner-box { aspect-ratio: 16 / 5; padding: 0; }
+.pf-img-box.pf-banner-box img { width: 100%; height: 100%; object-fit: cover; }
+.pf-img-box.pf-banner-box .caption { padding: 12px; max-width: 440px; }
 .pf-block { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--r-lg); border: 1px solid var(--border-subtle); background: rgba(242, 238, 232, .025); }
 .pf-row-head { display: flex; align-items: flex-end; gap: 8px; }
 .pf-row-head .grow { flex: 1; }

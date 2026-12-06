@@ -2,13 +2,15 @@
 // Environnement Cete — Propositions prospects : pages de présentation d'un projet (identité visuelle, site Webflow, Shopify…)
 // rédigées dans l'outil et publiées sur /p/<adresse>, avec un mot de passe facultatif.
 // Le contenu est un JSON structuré (sections du modèle « projets clients » du site Cété Studio), rendu côté serveur par p.php.
-// Couverture et logo : fichiers dans private/proposals (inaccessible depuis le web), servis par p.php aux seuls visiteurs autorisés.
+// Couverture, logo et bandeau : fichiers dans private/proposals (inaccessible depuis le web), servis par p.php aux seuls visiteurs autorisés.
 // Le mot de passe est chiffré par le coffre (et non haché) pour pouvoir le recopier au moment de l'envoyer au client.
 declare(strict_types=1);
 
 const PROP_IMG_MAX = 10_000_000;
 const PROP_IMG_MIMES = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp', 'image/svg+xml' => 'svg'];
 const PROP_CONTENT_MAX = 600_000;
+
+const PROP_IMG_KINDS = ['cover', 'logo', 'banner'];
 
 function props_dir(): string
 {
@@ -29,7 +31,12 @@ function props_schema(PDO $pdo): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS proposals (id $pk, client_id INT NULL, name VARCHAR(190) NOT NULL, slug VARCHAR(120) NOT NULL UNIQUE,
         services VARCHAR(120) NOT NULL DEFAULT '', status VARCHAR(16) NOT NULL DEFAULT 'draft', secret TEXT, content $long,
         cover VARCHAR(120) NOT NULL DEFAULT '', logo VARCHAR(120) NOT NULL DEFAULT '', views INT NOT NULL DEFAULT 0, last_view VARCHAR(32) NOT NULL DEFAULT '',
-        created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '', published_at VARCHAR(32) NOT NULL DEFAULT '')$end");
+        created_at VARCHAR(32) NOT NULL DEFAULT '', updated_at VARCHAR(32) NOT NULL DEFAULT '', published_at VARCHAR(32) NOT NULL DEFAULT '',
+        banner VARCHAR(120) NOT NULL DEFAULT '')$end");
+    // v10 : bandeau image entre l'arborescence et le référencement (colonne ajoutée aux tables existantes).
+    $cols = $sqlite ? array_column($pdo->query('PRAGMA table_info(proposals)')->fetchAll(), 'name')
+        : $pdo->query('SHOW COLUMNS FROM proposals')->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('banner', $cols, true)) $pdo->exec("ALTER TABLE proposals ADD COLUMN banner VARCHAR(120) NOT NULL DEFAULT ''");
 }
 
 function prop_slugify(string $s): string
@@ -66,7 +73,8 @@ function prop_public_row(array $p): array
     return ['id' => (int)$p['id'], 'client_id' => $p['client_id'] === null ? null : (int)$p['client_id'], 'name' => $p['name'], 'slug' => $p['slug'],
         'services' => array_values(array_filter(explode(',', (string)$p['services']))), 'status' => $p['status'],
         'has_password' => !empty($p['secret']) ? 1 : 0, 'content' => is_array($content) ? $content : new stdClass(),
-        'cover' => $p['cover'] !== '' ? 1 : 0, 'logo' => $p['logo'] !== '' ? 1 : 0, 'img_v' => substr(md5($p['cover'] . $p['logo']), 0, 8),
+        'cover' => $p['cover'] !== '' ? 1 : 0, 'logo' => $p['logo'] !== '' ? 1 : 0, 'banner' => ($p['banner'] ?? '') !== '' ? 1 : 0,
+        'img_v' => substr(md5($p['cover'] . $p['logo'] . ($p['banner'] ?? '')), 0, 8),
         'views' => (int)$p['views'], 'last_view' => $p['last_view'], 'created_at' => $p['created_at'], 'updated_at' => $p['updated_at'], 'published_at' => $p['published_at']];
 }
 
@@ -165,7 +173,7 @@ function prop_img_path(string $file): string
 function prop_delete(PDO $pdo, int $id): void
 {
     $p = prop_get($pdo, $id);
-    foreach (['cover', 'logo'] as $k) if ($p[$k] !== '') @unlink(prop_img_path($p[$k]));
+    foreach (PROP_IMG_KINDS as $k) if ($p[$k] !== '') @unlink(prop_img_path($p[$k]));
     $pdo->prepare('DELETE FROM proposals WHERE id = ?')->execute([$id]);
 }
 
@@ -176,7 +184,7 @@ function prop_duplicate(PDO $pdo, int $id, string $name): array
     $name = mb_substr(trim($name), 0, 190) ?: $p['name'] . ' (copie)';
     $r = prop_save($pdo, ['name' => $name, 'services' => explode(',', (string)$p['services']), 'content' => json_decode((string)$p['content'], true) ?: []]);
     $new = $r['proposal']['id'];
-    foreach (['cover', 'logo'] as $k) {
+    foreach (PROP_IMG_KINDS as $k) {
         if ($p[$k] === '' || !is_file(prop_img_path($p[$k]))) continue;
         $file = $new . '-' . $k . '-' . bin2hex(random_bytes(4)) . '.' . pathinfo($p[$k], PATHINFO_EXTENSION);
         if (@copy(prop_img_path($p[$k]), prop_img_path($file))) $pdo->prepare("UPDATE proposals SET $k = ? WHERE id = ?")->execute([$file, $new]);
@@ -184,12 +192,12 @@ function prop_duplicate(PDO $pdo, int $id, string $name): array
     return ['proposal' => prop_public_row(prop_get($pdo, $new))];
 }
 
-/** Envoi de la couverture ou du logo (multipart : id, kind = cover|logo, file). kind seul avec remove=1 : retire l'image. */
+/** Envoi d'une image (multipart : id, kind = cover|logo|banner, file). kind seul avec remove=1 : retire l'image. */
 function prop_upload(PDO $pdo): array
 {
     $id = (int)($_POST['id'] ?? 0);
     $kind = (string)($_POST['kind'] ?? '');
-    if (!in_array($kind, ['cover', 'logo'], true)) api_error(422, 'Type d\'image invalide.');
+    if (!in_array($kind, PROP_IMG_KINDS, true)) api_error(422, 'Type d\'image invalide.');
     $p = prop_get($pdo, $id);
     $old = $p[$kind];
     $file = '';

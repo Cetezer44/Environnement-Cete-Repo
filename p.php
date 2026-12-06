@@ -78,18 +78,18 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=7"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=8"></head><body>';
 }
 function layout_end(): string
 {
-    return '<script src="/assets/proposal.js?v=2" defer></script></body></html>';
+    return '<script src="/assets/proposal.js?v=3" defer></script></body></html>';
 }
 
 // ---------- Accès ----------
 if (!config()) page_error(404, 'Page introuvable', 'Cette proposition n\'existe pas ou n\'est plus en ligne.');
 $slug = (string)($_GET['s'] ?? '');
 // Repli si l'hébergement transmet /p/<adresse> sans le paramètre (négociation de contenu Apache) : l'adresse est lue dans l'URL.
-if ($slug === '' && preg_match('#/p(?:\.php)?/([a-z0-9-]+)(?:/(cover|logo))?/?(?:\?|$)#', (string)($_SERVER['REQUEST_URI'] ?? ''), $m)) {
+if ($slug === '' && preg_match('#/p(?:\.php)?/([a-z0-9-]+)(?:/(cover|logo|banner))?/?(?:\?|$)#', (string)($_SERVER['REQUEST_URI'] ?? ''), $m)) {
     $slug = $m[1];
     if (!empty($m[2])) $_GET['img'] = $m[2];
 }
@@ -114,10 +114,10 @@ $unlocked = $owner || empty($p['secret']) || hash_equals($token, (string)($_COOK
 $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
 $self = '/p/' . $p['slug'];
 
-// Images (couverture, logo) : servies seulement aux visiteurs autorisés.
+// Images (couverture, logo, bandeau) : servies seulement aux visiteurs autorisés.
 if (isset($_GET['img'])) {
     $kind = (string)$_GET['img'];
-    if (!$unlocked || !in_array($kind, ['cover', 'logo'], true) || $p[$kind] === '' || !is_file(prop_img_path($p[$kind]))) { http_response_code(404); exit; }
+    if (!$unlocked || !in_array($kind, PROP_IMG_KINDS, true) || $p[$kind] === '' || !is_file(prop_img_path($p[$kind]))) { http_response_code(404); exit; }
     $ext = pathinfo($p[$kind], PATHINFO_EXTENSION);
     header('Content-Type: ' . (array_search($ext, PROP_IMG_MIMES, true) ?: 'application/octet-stream'));
     header('Cache-Control: private, max-age=86400');
@@ -167,8 +167,9 @@ if (!$owner) $pdo->prepare('UPDATE proposals SET views = views + 1, last_view = 
 $c = json_decode((string)$p['content'], true) ?: [];
 $on = fn(string $k) => ($c['sections'][$k] ?? true) !== false;
 $ct = (setting_get('proposals') ?: []) + props_defaults();
-$v = substr(md5($p['cover'] . $p['logo']), 0, 8);
-$showLogo = $p['logo'] && $on('logo'); // logo facultatif : la page se recompose sans lui
+$v = substr(md5($p['cover'] . $p['logo'] . $p['banner']), 0, 8);
+$showLogo = $p['logo'] && $on('logo');
+$showBanner = $p['banner'] !== ''; // bandeau pleine largeur, effet parallaxe (proposal.js) // logo facultatif : la page se recompose sans lui
 $img = fn(string $k) => h($self . '/' . $k . '?v=' . $v);
 const PHASE_COLORS = ['#5831B1', '#495FE0', '#33D5CD', '#5CEE8D', '#F5B83D', '#EF5DA8'];
 
@@ -229,7 +230,7 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
   </section>
 <?php endif; ?>
 
-<?php if ($showArbo || $on('seo')): ?>
+<?php if ($showArbo || $on('seo') || $showBanner): ?>
   <div class="dark-band">
   <?php if ($showArbo):
       // Lignes « G1 → Page » ; deux espaces ou « - » en tête = sous-page.
@@ -305,6 +306,9 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
       <?php endforeach; ?>
       </div>
     </section>
+  <?php endif; ?>
+  <?php if ($showBanner): ?>
+    <div class="banner" aria-hidden="true"><img src="<?= $img('banner') ?>" alt="" loading="lazy" data-parallax></div>
   <?php endif; ?>
   <?php if ($on('seo')): ?>
     <section class="sec wrap" id="referencement">

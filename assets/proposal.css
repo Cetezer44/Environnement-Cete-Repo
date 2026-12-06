@@ -98,6 +98,10 @@ img { display: block; max-width: 100%; }
 .dark-band .rt strong { color: var(--ivory); }
 .dark-band .rt li::before { background: var(--ivory); }
 .dark-band #referencement { padding-top: 150px; }
+/* Bandeau image pleine largeur, parallaxe : l'image dépasse de 15 % en haut et en bas et glisse au défilement (proposal.js) */
+.banner { position: relative; height: clamp(260px, 39vw, 560px); margin-top: 150px; overflow: hidden; background: #17171a; }
+.dark-band > .banner:first-child { margin-top: 0; }
+.banner img { position: absolute; left: 0; top: -15%; width: 100%; height: 130%; object-fit: cover; transform: translate3d(0, var(--py, 0px), 0); will-change: transform; }
 .arbo { gap: 0; }
 .arbo-head { display: grid; grid-template-columns: 473px minmax(0, 1fr); gap: 28px; padding-bottom: 56px; }
 .stats { list-style: none; display: flex; gap: 32px; padding-top: 18px; }
@@ -232,6 +236,7 @@ img { display: block; max-width: 100%; }
   .block-text h4 { font-size: 16px; line-height: 24px; }
   .dark-band { padding-bottom: 72px; }
   .dark-band #referencement { padding-top: 72px; }
+  .banner { margin-top: 72px; }
   .arbo { gap: 0; }
   .arbo-head { padding-bottom: 0; }
   .stats { gap: 28px; }

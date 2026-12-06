@@ -10,9 +10,9 @@ RewriteCond %{HTTP:X-Forwarded-Proto} !https
 RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1) [NC]
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
-# Propositions prospects : /p/<adresse> (page) et /p/<adresse>/cover|logo (images), servies par p.php
+# Propositions prospects : /p/<adresse> (page) et /p/<adresse>/cover|logo|banner (images), servies par p.php
 RewriteRule ^p/([a-z0-9-]+)/?$ p.php?s=$1 [L,QSA]
-RewriteRule ^p/([a-z0-9-]+)/(cover|logo)$ p.php?s=$1&img=$2 [L,QSA]
+RewriteRule ^p/([a-z0-9-]+)/(cover|logo|banner)$ p.php?s=$1&img=$2 [L,QSA]
 
 # Rien de ce qui n'est pas destiné au navigateur n'est servi : dépôt Git, configuration, sources de l'API
 RewriteCond %{REQUEST_URI} !^/\.well-known/

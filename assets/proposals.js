@@ -152,7 +152,7 @@ window.CeteProposals = (() => {
       <div class="acts-row">${live.status === 'published' ? `<button type="button" class="btn small" data-act="pf-copy-message">${ctx.icon('mail')}Copier le message pour le client</button><button type="button" class="btn secondary small" data-act="pf-publish" data-id="0">Dépublier</button>` : `<button type="button" class="btn small" data-act="pf-publish" data-id="1">Publier la page</button>`}
         <button type="button" class="btn ghost small" data-act="pf-duplicate">Dupliquer</button><button type="button" class="btn danger small" data-act="pf-delete">Supprimer</button></div>`);
 
-    const imgField = (k, label, help) => `<div class="field pf-img"><span>${label}</span><div class="pf-img-box pf-${k}-box">${live[k] ? `<img src="${esc(imgUrl(live, k))}" alt="">` : `<span class="caption">${help}</span>`}</div>
+    const imgField = (k, label, help, wide) => `<div class="field pf-img${wide ? ' wide' : ''}"><span>${label}</span><div class="pf-img-box pf-${k}-box">${live[k] ? `<img src="${esc(imgUrl(live, k))}" alt="">` : `<span class="caption">${help}</span>`}</div>
       <div class="acts-row"><button type="button" class="btn secondary small" data-act="pf-image" data-id="${k}">${live[k] ? 'Remplacer' : 'Choisir une image'}</button>${live[k] ? `<button type="button" class="btn ghost small" data-act="pf-image-remove" data-id="${k}">Retirer</button>` : ''}</div>
       ${k === 'logo' ? `<div class="pf-logo-switch">${secToggle('logo')}<span class="caption">${get(E.p, 'content.sections.logo') === false ? 'Logo masqué sur la page' : 'Logo affiché sur la page'}${live.logo ? '' : ' (aucun logo envoyé)'}</span></div>` : ''}</div>`;
     const head = card('entete', 'En-tête', `<div class="form-grid">
@@ -161,7 +161,8 @@ window.CeteProposals = (() => {
         <label class="field wide"><span>Étiquettes (séparées par des virgules)</span><input class="input" data-pf="content.tags" data-list value="${esc((c.tags || []).join(', '))}" placeholder="Web Design, Webflow"></label>
         <label class="field"><span>Relier à un client (facultatif)</span><select class="input" data-pf="client_id" data-num><option value="">Aucun, prospect</option>${clients.map((x) => `<option value="${x.id}" ${x.id === p.client_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
         <div class="field"><span>Prestations</span><div class="pf-chips">${SERVICES.map(([k, l]) => `<button type="button" class="badge ${p.services.includes(k) ? 'light' : ''}" aria-pressed="${p.services.includes(k)}" data-act="pf-service" data-id="${k}">${l}</button>`).join('')}</div></div>
-        ${imgField('cover', 'Image de couverture', 'Format paysage, 2400 px de large conseillés')}${imgField('logo', 'Logo du prospect', 'PNG ou SVG sur fond transparent')}</div>`);
+        ${imgField('cover', 'Image de couverture', 'Format paysage, 2400 px de large conseillés')}${imgField('logo', 'Logo du prospect', 'PNG ou SVG sur fond transparent')}
+        ${imgField('banner', 'Bandeau image', 'Pleine largeur entre l\'arborescence et le référencement, avec un effet parallaxe. Format paysage, 2400 px de large conseillés', true)}</div>`);
 
     const blocks = (c.blocks || []);
     const projet = card('projet', 'Le projet plus en détails', `${area('content.intro', 'Introduction', { rows: 3 })}
@@ -279,7 +280,7 @@ window.CeteProposals = (() => {
     else {
       const f = await pickImage(kind === 'logo' ? 'image/png,image/svg+xml,image/webp,image/jpeg' : 'image/jpeg,image/png,image/webp');
       if (!f) return;
-      const file = kind === 'cover' ? await shrink(f) : f;
+      const file = kind === 'logo' ? f : await shrink(f);
       if (file.size > 10e6) throw new Error('Image trop lourde (10 Mo maximum).');
       fd.append('file', file);
       ctx.toast('Envoi de l\'image…');
