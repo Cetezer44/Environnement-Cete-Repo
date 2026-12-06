@@ -78,11 +78,11 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=1"></head><body><canvas id="bg" aria-hidden="true"></canvas>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=2"></head><body>';
 }
 function layout_end(): string
 {
-    return '<script src="/assets/bg.js?v=4" defer></script><script src="/assets/proposal.js?v=1" defer></script></body></html>';
+    return '<script src="/assets/proposal.js?v=2" defer></script></body></html>';
 }
 
 // ---------- Accès ----------
@@ -163,57 +163,62 @@ if (!$unlocked) {
 if (!$owner) $pdo->prepare('UPDATE proposals SET views = views + 1, last_view = ? WHERE id = ?')->execute([date('c'), $id]);
 
 // ---------- Contenu ----------
+// Mise en page : maquettes Figma « Environnement Cete » › 07 Propales (Page client — Desktop / Mobile).
 $c = json_decode((string)$p['content'], true) ?: [];
 $on = fn(string $k) => ($c['sections'][$k] ?? true) !== false;
 $ct = (setting_get('proposals') ?: []) + props_defaults();
 $v = substr(md5($p['cover'] . $p['logo']), 0, 8);
 $img = fn(string $k) => h($self . '/' . $k . '?v=' . $v);
+const PHASE_COLORS = ['#5831B1', '#495FE0', '#33D5CD', '#5CEE8D', '#F5B83D', '#EF5DA8'];
 
+$showArbo = $on('arbo') && trim((string)($c['arbo']['tree'] ?? '')) !== '';
+$phases = array_values(array_filter((array)($c['planning']['phases'] ?? []), fn($x) => trim((string)($x['label'] ?? '')) !== ''));
 $sections = [];
 if ($on('projet')) $sections[] = ['projet', 'Projet'];
-if ($on('arbo') && !empty($c['arbo']['tree'])) $sections[] = ['arborescence', 'Arborescence'];
+if ($showArbo) $sections[] = ['arborescence', 'Arborescence'];
 if ($on('seo')) $sections[] = ['referencement', 'Référencement'];
-if ($on('planning') && !empty($c['planning']['phases'])) $sections[] = ['planning', 'Planning'];
+if ($on('planning') && $phases) $sections[] = ['planning', 'Planning'];
 if ($on('devis')) $sections[] = ['devis', 'Devis'];
 $sections[] = ['contact', 'Contact'];
 
 $n = 0;
-$head = function (string $a, string $b, string $id) use (&$n): string {
+$head = function (string $title) use (&$n): string {
     $n++;
-    return '<header class="sec-head"><p class="overline">' . str_pad((string)$n, 2, '0', STR_PAD_LEFT) . '</p><h2 class="sec-title">' . h($a) . '<span>' . h($b) . '</span></h2></header>';
+    return '<header class="sec-head"><p class="overline">' . str_pad((string)$n, 2, '0', STR_PAD_LEFT) . '</p><h2 class="sec-title">' . h($title) . '</h2></header>';
 };
 
 ob_start();
 echo layout_start(($c['subtitle'] ?? '') !== '' ? $p['name'] . ' — ' . $c['subtitle'] : 'Proposition ' . $p['name'] . ' — Cété Studio');
 if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aperçu · brouillon non publié, visible uniquement depuis l\'outil</div>';
 ?>
-<nav class="topnav glass" aria-label="Sections">
+<nav class="topnav" aria-label="Sections">
   <a class="brand" href="#top" aria-label="Haut de page"><?= CETE_LOGO ?></a>
   <div class="links"><?php foreach ($sections as [$a, $l]) echo '<a href="#' . $a . '">' . h($l) . '</a>'; ?></div>
 </nav>
 <main id="top">
   <section class="hero">
-    <div class="cover<?= $p['cover'] ? '' : ' empty' ?>">
-      <?php if ($p['cover']): ?><img src="<?= $img('cover') ?>" alt="" fetchpriority="high"><?php endif; ?>
-      <?php if ($p['logo']): ?><div class="client-logo glass"><img src="<?= $img('logo') ?>" alt="<?= h($p['name']) ?>"></div><?php endif; ?>
-    </div>
-    <div class="hero-text wrap">
-      <div class="hero-title"><h1><?= h($p['name']) ?></h1><?php if (($c['year'] ?? '') !== ''): ?><p class="year"><?= h($c['year']) ?></p><?php endif; ?></div>
-      <?php if (($c['subtitle'] ?? '') !== ''): ?><p class="subtitle"><?= h($c['subtitle']) ?></p><?php endif; ?>
-      <?php if (!empty($c['tags'])): ?><ul class="tags"><?php foreach ((array)$c['tags'] as $t) if (trim((string)$t) !== '') echo '<li>' . h($t) . '</li>'; ?></ul><?php endif; ?>
+    <div class="cover<?= $p['cover'] ? '' : ' empty' ?>"><?php if ($p['cover']): ?><img src="<?= $img('cover') ?>" alt="" fetchpriority="high"><?php endif; ?></div>
+    <div class="wrap hero-text<?= $p['logo'] ? ' has-logo' : '' ?>">
+      <?php if ($p['logo']): ?><div class="client-logo"><img src="<?= $img('logo') ?>" alt="<?= h($p['name']) ?>"></div><?php endif; ?>
+      <div class="hero-main">
+        <div class="hero-title"><h1><?= h($p['name']) ?></h1><?php if (($c['year'] ?? '') !== ''): ?><p class="year"><?= h($c['year']) ?></p><?php endif; ?></div>
+        <?php if (($c['subtitle'] ?? '') !== ''): ?><p class="subtitle"><?= h($c['subtitle']) ?></p><?php endif; ?>
+        <?php if (!empty($c['tags'])): ?><ul class="tags"><?php foreach ((array)$c['tags'] as $t) if (trim((string)$t) !== '') echo '<li>' . h($t) . '</li>'; ?></ul><?php endif; ?>
+      </div>
     </div>
   </section>
 
 <?php if ($on('projet')): ?>
   <section class="sec wrap" id="projet">
-    <?= $head('Le projet', 'plus en détails.', 'projet') ?>
-    <?php if (trim((string)($c['intro'] ?? '')) !== ''): ?><div class="intro glass rt"><?= md($c['intro']) ?></div><?php endif; ?>
+    <?= $head('Le projet') ?>
+    <?php if (trim((string)($c['intro'] ?? '')) !== ''): ?><div class="intro rt"><?= md($c['intro']) ?></div><?php endif; ?>
     <?php foreach ((array)($c['blocks'] ?? []) as $b): ?>
       <article class="block">
-        <h3 class="block-title"><?= h($b['title'] ?? '') ?></h3>
-        <div class="items">
+        <?php if (trim((string)($b['title'] ?? '')) !== ''): ?><h3 class="block-title"><?= h($b['title']) ?></h3><?php endif; ?>
+        <div class="block-text">
         <?php foreach ((array)($b['items'] ?? []) as $it): ?>
-          <div class="item glass"><?php if (($it['title'] ?? '') !== ''): ?><h4><?= h($it['title']) ?></h4><?php endif; ?><div class="rt"><?= md($it['text'] ?? '') ?></div></div>
+          <?php if (($it['title'] ?? '') !== ''): ?><h4><?= h($it['title']) ?></h4><?php endif; ?>
+          <div class="rt"><?= md($it['text'] ?? '') ?></div>
         <?php endforeach; ?>
         </div>
       </article>
@@ -221,12 +226,16 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
   </section>
 <?php endif; ?>
 
-<?php if ($on('arbo') && !empty($c['arbo']['tree'])):
-    $lines = array_values(array_filter(explode("\n", str_replace("\r", '', (string)$c['arbo']['tree'])), fn($l) => trim($l) !== '')); ?>
-  <section class="sec wrap" id="arborescence">
-    <?= $head('Arborescence', 'du site internet.', 'arborescence') ?>
-    <div class="panel glass">
-      <div class="rt"><?= md($c['arbo']['intro'] ?? '') ?></div>
+<?php if ($showArbo || $on('seo')): ?>
+  <div class="dark-band">
+  <?php if ($showArbo):
+      $lines = array_values(array_filter(explode("\n", str_replace("\r", '', (string)$c['arbo']['tree'])), fn($l) => trim($l) !== '')); ?>
+    <section class="sec wrap arbo" id="arborescence">
+      <div class="arbo-side">
+        <?= $head('Arborescence') ?>
+        <div class="rt"><?= md($c['arbo']['intro'] ?? '') ?></div>
+        <?php if (trim((string)($c['arbo']['note'] ?? '')) !== ''): ?><div class="note rt"><?= md($c['arbo']['note']) ?></div><?php endif; ?>
+      </div>
       <ol class="tree">
       <?php foreach ($lines as $l):
           $lvl = preg_match('/^(\s{2,}|\t|-\s|—\s|>\s)/', $l) ? 2 : 1;
@@ -235,40 +244,42 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
         <li class="lvl<?= $lvl ?>"><?= $code[0] !== '' ? '<b>' . h($code[0]) . '</b>' : '' ?><span><?= h($code[1]) ?></span></li>
       <?php endforeach; ?>
       </ol>
-      <?php if (trim((string)($c['arbo']['note'] ?? '')) !== ''): ?><div class="note rt"><?= md($c['arbo']['note']) ?></div><?php endif; ?>
-    </div>
-  </section>
+    </section>
+  <?php endif; ?>
+  <?php if ($on('seo')): ?>
+    <section class="sec wrap" id="referencement">
+      <?= $head(($c['seo']['title'] ?? '') ?: 'Référencement naturel') ?>
+      <div class="rt rt-wide"><?= md($c['seo']['text'] ?? '') ?></div>
+    </section>
+  <?php endif; ?>
+  </div>
 <?php endif; ?>
 
-<?php if ($on('seo')): ?>
-  <section class="sec wrap" id="referencement">
-    <?= $head($c['seo']['title'] ?? 'Référencement', 'naturel.', 'referencement') ?>
-    <div class="panel glass rt"><?= md($c['seo']['text'] ?? '') ?></div>
-  </section>
-<?php endif; ?>
-
-<?php if ($on('planning') && !empty($c['planning']['phases'])):
-    $phases = array_values(array_filter((array)$c['planning']['phases'], fn($x) => trim((string)($x['label'] ?? '')) !== ''));
+<?php if ($on('planning') && $phases):
     $total = 1;
     foreach ($phases as $ph) $total = max($total, (int)($ph['start'] ?? 1) + max(1, (int)($ph['weeks'] ?? 1)) - 1);
     $start = (string)($c['planning']['start'] ?? ''); ?>
   <section class="sec wrap" id="planning">
-    <?= $head('Le rétroplanning', 'indicatif.', 'planning') ?>
-    <div class="panel glass">
+    <?= $head('Le rétroplanning') ?>
+    <div class="panel">
       <div class="rt"><?= md($c['planning']['intro'] ?? '') ?></div>
-      <div class="gantt" data-weeks="<?= $total ?>">
-        <div class="g-scale" aria-hidden="true"><span></span><div class="g-weeks"><?php for ($w = 1; $w <= $total; $w++) echo '<i>S' . $w . '</i>'; ?></div></div>
-        <?php foreach ($phases as $i => $ph):
-            $s = max(1, (int)($ph['start'] ?? 1)); $d = max(1, (int)($ph['weeks'] ?? 1));
-            $when = 'Semaine' . ($d > 1 ? 's ' . $s . ' à ' . ($s + $d - 1) : ' ' . $s);
-            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $start)) {
-                $a = (new DateTimeImmutable($start))->modify('+' . (($s - 1) * 7) . ' days');
-                $when = 'Du ' . date_fr($a->format('Y-m-d'), false) . ' au ' . date_fr($a->modify('+' . ($d * 7 - 3) . ' days')->format('Y-m-d'));
-            } ?>
-        <div class="g-row"><div class="g-label"><span class="dot c<?= $i % 5 ?>"></span><span><b><?= h($ph['label']) ?></b><small><?= h($when) ?></small></span></div>
-          <div class="g-track"><i class="g-bar c<?= $i % 5 ?>" data-css="--s:<?= ($s - 1) / $total * 100 ?>%;--w:<?= $d / $total * 100 ?>%"></i></div></div>
+      <div class="gantt">
+        <div class="g-weeks" aria-hidden="true"><?php for ($w = 1; $w <= $total; $w++) echo '<i>S' . $w . '</i>'; ?></div>
+        <?php foreach ($phases as $i => $ph): $s = max(1, (int)($ph['start'] ?? 1)); $d = max(1, (int)($ph['weeks'] ?? 1)); ?>
+        <div class="g-track"><i class="g-bar" data-css="--s:<?= ($s - 1) / $total * 100 ?>%;--w:<?= $d / $total * 100 ?>%;--c:<?= PHASE_COLORS[$i % count(PHASE_COLORS)] ?>" title="<?= h($ph['label']) ?>"></i></div>
         <?php endforeach; ?>
       </div>
+      <ul class="legend">
+      <?php foreach ($phases as $i => $ph):
+          $s = max(1, (int)($ph['start'] ?? 1)); $d = max(1, (int)($ph['weeks'] ?? 1));
+          $when = 'Semaine' . ($d > 1 ? 's ' . $s . ' à ' . ($s + $d - 1) : ' ' . $s);
+          if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $start)) {
+              $a = (new DateTimeImmutable($start))->modify('+' . (($s - 1) * 7) . ' days');
+              $when = 'Du ' . date_fr($a->format('Y-m-d'), false) . ' au ' . date_fr($a->modify('+' . ($d * 7 - 3) . ' days')->format('Y-m-d'));
+          } ?>
+        <li><i class="dot" data-css="--c:<?= PHASE_COLORS[$i % count(PHASE_COLORS)] ?>"></i><span><b><?= h($ph['label']) ?></b><small><?= h($when) ?></small></span></li>
+      <?php endforeach; ?>
+      </ul>
     </div>
   </section>
 <?php endif; ?>
@@ -281,12 +292,13 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
     $vat = (float)($dv['vat'] ?? 20);
     $ttc = $ht * (1 + $vat / 100);
     $dep = (float)($dv['deposit'] ?? 0);
+    $num = fn($x) => rtrim(rtrim(number_format((float)$x, 2, ',', ''), '0'), ',');
     $cgvUrl = safe_href((string)(($c['cgv']['url'] ?? '') ?: $ct['cgv_url']));
     $pdf = safe_href((string)($dv['pdf_url'] ?? '')); ?>
   <section class="sec wrap" id="devis">
-    <?= $head('Proposition', 'tarifaire et CGV.', 'devis') ?>
-    <?php if (trim((string)($dv['intro'] ?? '')) !== ''): ?><div class="intro rt"><?= md($dv['intro']) ?></div><?php endif; ?>
-    <article class="quote glass">
+    <?= $head('Proposition tarifaire et CGV') ?>
+    <?php if (trim((string)($dv['intro'] ?? '')) !== ''): ?><div class="rt rt-wide"><?= md($dv['intro']) ?></div><?php endif; ?>
+    <article class="quote">
       <header class="quote-head">
         <div><p class="overline accent"><?= h(trim('Devis' . (($dv['number'] ?? '') !== '' ? ' n° ' . $dv['number'] : '') . (($dv['date'] ?? '') !== '' ? ' — le ' . date_fr((string)$dv['date']) : ''))) ?></p>
           <h3><?= h(($dv['title'] ?? '') ?: ($c['subtitle'] ?? 'Proposition')) ?></h3></div>
@@ -297,46 +309,45 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
         <div class="q-row q-th" role="row"><span role="columnheader">Désignation</span><span role="columnheader">Qté</span><span role="columnheader">Prix unitaire HT</span><span role="columnheader">Total HT</span></div>
         <?php foreach ($lines as $l): $q = (float)($l['qty'] ?? 1); $pu = (float)($l['price'] ?? 0); ?>
         <div class="q-row" role="row"><span role="cell"><b><?= h($l['label']) ?></b><?php if (trim((string)($l['detail'] ?? '')) !== ''): ?><small><?= nl2br(h($l['detail'])) ?></small><?php endif; ?></span>
-          <span role="cell" data-l="Qté"><?= h(rtrim(rtrim(number_format($q, 2, ',', ''), '0'), ',')) ?></span><span role="cell" data-l="PU HT"><?= money($pu) ?></span><span role="cell" data-l="Total HT"><?= money($q * $pu) ?></span></div>
+          <span role="cell" data-l="Qté"><?= h($num($q)) ?></span><span role="cell" data-l="PU HT"><?= money($pu) ?></span><span role="cell" data-l="Total HT"><?= money($q * $pu) ?></span></div>
         <?php endforeach; ?>
       </div>
       <dl class="q-totals">
         <div><dt>Total HT</dt><dd><?= money($ht) ?></dd></div>
-        <div><dt>TVA <?= h(rtrim(rtrim(number_format($vat, 2, ',', ''), '0'), ',')) ?> %</dt><dd><?= money($ttc - $ht) ?></dd></div>
+        <div><dt>TVA <?= h($num($vat)) ?> %</dt><dd><?= money($ttc - $ht) ?></dd></div>
         <div class="grand"><dt>Total TTC</dt><dd><?= money($ttc) ?></dd></div>
-        <?php if ($dep > 0): ?><div class="dep"><dt>Acompte de <?= h(rtrim(rtrim(number_format($dep, 2, ',', ''), '0'), ',')) ?> % à la signature</dt><dd><?= money($ttc * $dep / 100) ?> TTC</dd></div><?php endif; ?>
+        <?php if ($dep > 0): ?><div class="dep"><dt>Acompte de <?= h($num($dep)) ?> % à la signature</dt><dd><?= money($ttc * $dep / 100) ?> TTC</dd></div><?php endif; ?>
       </dl>
       <?php endif; ?>
-      <?php if (trim((string)($dv['note'] ?? '')) !== '' || ($dv['validity'] ?? '') !== ''): ?><div class="q-note rt"><?= md($dv['note'] ?? '') ?><?php if (($dv['validity'] ?? '') !== ''): ?><p class="muted">Devis valable <?= h($dv['validity']) ?>.</p><?php endif; ?></div><?php endif; ?>
+      <?php if (trim((string)($dv['note'] ?? '')) !== '' || ($dv['validity'] ?? '') !== ''): ?><div class="q-note rt"><?= md($dv['note'] ?? '') ?><?php if (($dv['validity'] ?? '') !== ''): ?><p>Devis valable <?= h($dv['validity']) ?>.</p><?php endif; ?></div><?php endif; ?>
     </article>
     <?php if ($cgvUrl || trim((string)($c['cgv']['text'] ?? '')) !== ''): ?>
-    <article class="cgv glass">
+    <article class="cgv">
       <div><p class="overline">CGV</p><h3><?= h($ct['cgv_label']) ?></h3></div>
-      <?php if ($cgvUrl): ?><a class="btn secondary" href="<?= h($cgvUrl) ?>" target="_blank" rel="noopener noreferrer">Consulter les CGV</a><?php endif; ?>
+      <?php if ($cgvUrl): ?><a class="btn light" href="<?= h($cgvUrl) ?>" target="_blank" rel="noopener noreferrer">Consulter les CGV</a><?php endif; ?>
       <?php if (trim((string)($c['cgv']['text'] ?? '')) !== ''): ?><details><summary>Lire les conditions générales de vente</summary><div class="rt"><?= md($c['cgv']['text']) ?></div></details><?php endif; ?>
     </article>
     <?php endif; ?>
   </section>
 <?php endif; ?>
 
-  <section class="contact" id="contact">
-    <?php if ($p['cover']): ?><img class="contact-bg" src="<?= $img('cover') ?>" alt="" loading="lazy"><?php endif; ?>
-    <div class="wrap contact-in">
-      <div class="contact-card glass">
-        <?= $head('Contacter', 'Cété Studio.', 'contact') ?>
+  <footer class="contact" id="contact">
+    <div class="wrap">
+      <div class="contact-card">
+        <h2>Contacter Cété Studio.</h2>
         <div class="rt"><?= md(($c['contact']['text'] ?? '') ?: "Si vous avez la moindre question sur votre projet, n'hésitez pas à nous contacter par mail ou directement réserver un créneau de rendez-vous. Vous pouvez aussi nous joindre par téléphone.") ?></div>
         <div class="ctas">
-          <?php if ($ct['email'] !== ''): ?><a class="btn" href="mailto:<?= h($ct['email']) ?>?subject=<?= rawurlencode('Proposition ' . $p['name']) ?>">Contacter par mail</a><?php endif; ?>
-          <?php if (safe_href($ct['meeting_url'])): ?><a class="btn secondary" href="<?= h(safe_href($ct['meeting_url'])) ?>" target="_blank" rel="noopener noreferrer">Prendre un rendez-vous</a><?php endif; ?>
-          <?php if ($ct['phone'] !== ''): ?><a class="btn secondary" href="tel:<?= h(preg_replace('/[^\d+]/', '', $ct['phone'])) ?>"><?= h($ct['phone']) ?></a><?php endif; ?>
+          <?php if ($ct['email'] !== ''): ?><a class="btn light" href="mailto:<?= h($ct['email']) ?>?subject=<?= rawurlencode('Proposition ' . $p['name']) ?>">Contacter par mail</a><?php endif; ?>
+          <?php if ($ct['phone'] !== ''): ?><a class="btn ghost" href="tel:<?= h(preg_replace('/[^\d+]/', '', $ct['phone'])) ?>" title="<?= h($ct['phone']) ?>">Contacter par téléphone</a><?php endif; ?>
+          <?php if (safe_href($ct['meeting_url'])): ?><a class="btn ghost" href="<?= h(safe_href($ct['meeting_url'])) ?>" target="_blank" rel="noopener noreferrer">Prendre un rendez-vous</a><?php endif; ?>
         </div>
       </div>
+      <div class="foot">
+        <?= CETE_LOGO ?>
+        <nav aria-label="Cété Studio"><?php foreach ([['website', 'Cété Studio'], ['linkedin', 'LinkedIn'], ['instagram', 'Instagram']] as [$k, $l]) if (safe_href($ct[$k])) echo '<a href="' . h(safe_href($ct[$k])) . '" target="_blank" rel="noopener noreferrer">' . $l . '</a>'; ?></nav>
+      </div>
     </div>
-    <footer class="foot wrap">
-      <?= CETE_LOGO ?>
-      <nav aria-label="Cété Studio"><?php foreach ([['website', 'Cété Studio'], ['linkedin', 'LinkedIn'], ['instagram', 'Instagram'], ['facebook', 'Facebook']] as [$k, $l]) if (safe_href($ct[$k])) echo '<a href="' . h(safe_href($ct[$k])) . '" target="_blank" rel="noopener noreferrer">' . $l . '</a>'; ?></nav>
-    </footer>
-  </section>
+  </footer>
 </main>
 <?php
 echo layout_end();
