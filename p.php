@@ -78,7 +78,7 @@ function layout_start(string $title): string
         . '<meta name="theme-color" content="#0a0a0c"><title>' . h($title) . '</title><link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">'
         . '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
         . '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&display=swap" rel="stylesheet">'
-        . '<link rel="stylesheet" href="/assets/proposal.css?v=5"></head><body>';
+        . '<link rel="stylesheet" href="/assets/proposal.css?v=6"></head><body>';
 }
 function layout_end(): string
 {
@@ -168,6 +168,7 @@ $c = json_decode((string)$p['content'], true) ?: [];
 $on = fn(string $k) => ($c['sections'][$k] ?? true) !== false;
 $ct = (setting_get('proposals') ?: []) + props_defaults();
 $v = substr(md5($p['cover'] . $p['logo']), 0, 8);
+$showLogo = $p['logo'] && $on('logo'); // logo facultatif : la page se recompose sans lui
 $img = fn(string $k) => h($self . '/' . $k . '?v=' . $v);
 const PHASE_COLORS = ['#5831B1', '#495FE0', '#33D5CD', '#5CEE8D', '#F5B83D', '#EF5DA8'];
 
@@ -198,8 +199,8 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
 <main id="top">
   <section class="hero">
     <div class="cover<?= $p['cover'] ? '' : ' empty' ?>"><?php if ($p['cover']): ?><img src="<?= $img('cover') ?>" alt="" fetchpriority="high"><?php endif; ?></div>
-    <div class="wrap hero-text<?= $p['logo'] ? ' has-logo' : '' ?>">
-      <?php if ($p['logo']): ?><div class="client-logo"><img src="<?= $img('logo') ?>" alt="<?= h($p['name']) ?>"></div><?php endif; ?>
+    <div class="wrap hero-text<?= $showLogo ? ' has-logo' : '' ?>">
+      <?php if ($showLogo): ?><div class="client-logo"><img src="<?= $img('logo') ?>" alt="<?= h($p['name']) ?>"></div><?php endif; ?>
       <div class="hero-main">
         <div class="hero-title"><h1><?= h($p['name']) ?></h1><?php if (($c['year'] ?? '') !== ''): ?><p class="year"><?= h($c['year']) ?></p><?php endif; ?></div>
         <?php if (($c['subtitle'] ?? '') !== ''): ?><p class="subtitle"><?= h($c['subtitle']) ?></p><?php endif; ?>
@@ -217,8 +218,10 @@ if ($owner && $p['status'] !== 'published') echo '<div class="preview-flag">Aper
         <?php if (trim((string)($b['title'] ?? '')) !== ''): ?><h3 class="block-title"><?= h($b['title']) ?></h3><?php endif; ?>
         <div class="block-text">
         <?php foreach ((array)($b['items'] ?? []) as $it): ?>
-          <?php if (($it['title'] ?? '') !== ''): ?><h4><?= h($it['title']) ?></h4><?php endif; ?>
-          <div class="rt"><?= md($it['text'] ?? '') ?></div>
+          <div class="item">
+            <?php if (($it['title'] ?? '') !== ''): ?><h4><?= h($it['title']) ?></h4><?php endif; ?>
+            <div class="rt"><?= md($it['text'] ?? '') ?></div>
+          </div>
         <?php endforeach; ?>
         </div>
       </article>

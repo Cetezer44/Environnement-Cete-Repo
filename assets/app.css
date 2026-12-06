@@ -504,3 +504,4 @@ body.cal-selecting, body.cal-selecting * { cursor: ns-resize !important; user-se
 .topbar .titles { min-width: 0; }
 .pf-editor .input { min-width: 0; }
 .pf-url .stack { flex: 1 1 0; width: 0; }
+.pf-logo-switch { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
