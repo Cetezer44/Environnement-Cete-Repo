@@ -816,9 +816,33 @@ function mail_list(array $in): array
         $seq = null;
     }
     $t = microtime(true);
-    $rows = mail_rows($im, $uids, true, $seq);
+    $rows = mail_rows($im, $uids, ($in['snippets'] ?? true) !== false, $seq);
     mail_timing('liste', $t);
     return ['messages' => $rows, 'total' => $total, 'page' => $page, 'more' => $more, 'gmail' => $im->gmail];
+}
+
+/**
+ * Aperçus (début du texte) de quelques messages, demandés après l'affichage de la liste : lire le contenu des messages
+ * est l'étape la plus lente chez Gmail, la liste s'affiche donc sans attendre, et seuls les aperçus encore inconnus sont lus.
+ */
+function mail_snippets(array $in): array
+{
+    mail_release();
+    $im = mail_imap();
+    $box = mail_box((string)($in['folder'] ?? ''));
+    $uids = array_slice(array_values(array_unique(array_filter(array_map('intval', (array)($in['uids'] ?? []))))), 0, 60);
+    if (!$uids) return ['snippets' => (object)[]];
+    $im->open($box);
+    $t = microtime(true);
+    $out = [];
+    foreach ($im->fetch(implode(',', $uids), 'UID BODYSTRUCTURE BODY.PEEK[TEXT]<0.2500>') as $uid => $r) {
+        if (!in_array($uid, $uids, true)) continue;
+        $text = '';
+        foreach ($r as $k => $v) if (str_starts_with($k, 'BODY[TEXT]')) $text = (string)$v;
+        $out[(string)$uid] = $text !== '' ? mail_snippet($text, mail_parts($r['BODYSTRUCTURE'] ?? [])) : '';
+    }
+    mail_timing('apercus', $t);
+    return ['snippets' => (object)$out];
 }
 
 /** Nombre de non-lus de la boîte de réception (pastille de la barre latérale). */
@@ -918,9 +942,11 @@ function mail_thread(array $in): array
     usort($msgs, fn($a, $b) => strcmp($a['date'], $b['date']) ?: $a['uid'] <=> $b['uid']);
     // « peek » : lecture anticipée (survol de la liste), sans marquer comme lu. Le marquage part avec les corps, dans la même rafale.
     $store = $unseen && empty($in['peek']) ? ['UID STORE ' . implode(',', $unseen) . ' +FLAGS.SILENT (\\Seen)'] : [];
-    // Corps des derniers messages rendus tout de suite et gardés en cache : leurs cadres s'affichent sans nouvelle connexion à Gmail.
+    // Corps des messages affichés dépliés (le dernier et les non-lus) rendus tout de suite et gardés en cache : leurs cadres
+    // s'affichent sans nouvelle connexion à Gmail. Les autres ne sont lus que s'ils sont dépliés (lire un corps est lent chez Gmail).
     $todo = [];
-    foreach (array_slice(array_reverse(array_column($msgs, 'uid')), 0, 6) as $u) {
+    $shown = array_unique([...array_slice(array_column($msgs, 'uid'), -1), ...array_reverse($unseen)]);
+    foreach (array_slice($shown, 0, 3) as $u) {
         $p = $bodies[$u] ?? null;
         if ($p && $p['size'] < 400_000 && mail_cache_get($box, $u) === null) $todo[$u] = $p;
     }

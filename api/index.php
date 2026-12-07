@@ -309,6 +309,9 @@ switch ($route) {
     case 'mail_list':
         out(mail_list($in));
 
+    case 'mail_snippets':
+        out(mail_snippets($in));
+
     case 'mail_unread':
         out(mail_unread($in));
 
