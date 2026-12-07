@@ -62,7 +62,7 @@ svg.ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor
 .nav-item[aria-current="page"] { color: var(--text-primary); background: var(--glass-strong); }
 .sidebar .spacer { flex: 1; }
 .user { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--r-lg); background: var(--glass); }
-.user .who { flex: 1; min-width: 0; }
+.user .who { flex: 1; min-width: 0; padding-left: 6px; }
 .user .who p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-btn { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-full); color: var(--text-secondary); transition: background .15s, color .15s; }
 .icon-btn:hover { color: var(--text-primary); background: var(--glass-strong); }

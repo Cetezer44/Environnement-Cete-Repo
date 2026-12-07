@@ -170,13 +170,12 @@ const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)
 function shell(content) {
   const r = route();
   const u = S.user;
-  const ini = u.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const item = ([id, label, ic]) => `<a class="nav-item" href="#/${id}" ${r === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`;
   return `<div class="shell"><aside class="sidebar"><a class="logo-wrap" href="#/dashboard" aria-label="Accueil">${LOGO}</a>
     <nav aria-label="Navigation principale">${NAV.filter((n) => n[0] !== 'perso').map(item).join('')}</nav>
     <div class="spacer"></div>
     <nav class="nav-bottom" aria-label="Espace personnel">${NAV.filter((n) => n[0] === 'perso').map(item).join('')}</nav>
-    <div class="user"><span class="avatar taupe">${esc(ini)}</span><div class="who"><p class="label-s">${esc(u.name)}</p><p class="caption">${esc(D().settings.company?.name || 'Cété Studio')}</p></div>
+    <div class="user"><div class="who"><p class="label-s">${esc(u.name)}</p><p class="caption">${esc(D().settings.company?.name || 'Cété Studio')}</p></div>
       <button class="icon-btn" data-act="logout" aria-label="Se déconnecter" title="Se déconnecter">${icon('logout')}</button></div>
   </aside><main class="main">${content}</main></div>`;
 }
