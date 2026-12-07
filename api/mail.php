@@ -942,6 +942,35 @@ function mail_action(array $in): array
     return ['ok' => true];
 }
 
+/** Nouveau libellé (dossier IMAP), éventuellement imbriqué sous un libellé existant. */
+function mail_label_create(array $in): array
+{
+    mail_release();
+    $im = mail_imap();
+    $name = trim(preg_replace('/\s+/u', ' ', (string)($in['name'] ?? '')));
+    if ($name === '') api_error(422, 'Donne un nom au libellé.');
+    if (mb_strlen($name) > 100 || preg_match('/[\x00-\x1F\x7F]/u', $name)) api_error(422, 'Nom de libellé invalide.');
+    $folders = mail_folders(false);
+    $parent = (string)($in['parent'] ?? '');
+    $delim = '/';
+    if ($parent !== '') {
+        $p = null;
+        foreach ($folders as $f) if ($f['id'] === $parent && $f['role'] === '') $p = $f;
+        if (!$p) api_error(422, 'Libellé parent introuvable.');
+        $delim = $p['delim'] ?: '/';
+    } else {
+        foreach ($folders as $f) if (!empty($f['delim'])) { $delim = $f['delim']; break; }
+    }
+    $name = trim($name, $delim . ' ');
+    if ($name === '' || preg_match('#^\[gmail\]#i', $name) || strcasecmp($name, 'INBOX') === 0) api_error(422, 'Ce nom est réservé.');
+    $path = ($parent !== '' ? mb_convert_encoding($parent, 'UTF-8', 'UTF7-IMAP') . $delim : '') . $name;
+    foreach ($folders as $f) if (mb_strtolower($f['path']) === mb_strtolower($path)) api_error(422, 'Ce libellé existe déjà.');
+    $id = mb_convert_encoding($path, 'UTF7-IMAP', 'UTF-8');
+    $im->cmd('CREATE ' . imap_q($id));
+    $im->cmd('SUBSCRIBE ' . imap_q($id), true);
+    return ['id' => $id, 'folders' => mail_folders(true, true), 'gmail' => $im->gmail];
+}
+
 // ---------- Envoi ----------
 
 final class SmtpClient

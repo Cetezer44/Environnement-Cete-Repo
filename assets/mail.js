@@ -432,8 +432,8 @@ window.CeteMail = (() => {
     const sys = M.folders.filter((f) => f.role && !HIDDEN_ROLES.includes(f.role)), labels = M.folders.filter((f) => !f.role);
     const clients = mailClients();
     return `${sys.map(folderItem).join('')}
-      ${labels.length ? `<p class="overline mf-h">Libellés</p>
-        ${labels.length > 3 ? `<label class="mf-search">${ctx.icon('search')}<input type="search" placeholder="Rechercher" aria-label="Rechercher un libellé" value="${esc(M.labelQ || '')}" data-label-q></label>` : ''}
+      <div class="mf-hrow"><p class="overline mf-h">Libellés</p><button class="icon-btn mf-add" data-act="mail-label-new" aria-label="Créer un libellé" title="Créer un libellé">${ctx.icon('plus')}</button></div>
+      ${labels.length ? `${labels.length > 3 ? `<label class="mf-search">${ctx.icon('search')}<input type="search" placeholder="Rechercher" aria-label="Rechercher un libellé" value="${esc(M.labelQ || '')}" data-label-q></label>` : ''}
         <div class="mf-labels">${labels.map((f) => folderItem(f)).join('')}<p class="caption mf-none" hidden>Aucun libellé trouvé.</p></div>` : ''}
       ${clients.length ? `<p class="overline mf-h">Clients</p>${clients.map((c) => `<button class="mf mf-client ${M.clientFilter === c.id ? 'on' : ''}" data-act="mail-client" data-id="${c.id}" title="Échanges avec ${esc(c.name)}">${ctx.avatar(c, 'xs')}<span>${esc(c.name)}</span></button>`).join('')}` : ''}`;
   }
@@ -942,6 +942,23 @@ window.CeteMail = (() => {
     }, 900);
   }
 
+  // Création d'un libellé (au premier niveau ou sous un libellé existant) ; then(id) reçoit le libellé créé.
+  function labelModal(name = '', then = null) {
+    const labels = (M.folders || []).filter((f) => !f.role).sort((a, b) => a.path.localeCompare(b.path, 'fr'));
+    ctx.modal({ title: 'Nouveau libellé', submit: 'Créer', values: { name, parent: '' },
+      fields: [{ name: 'name', label: 'Nom du libellé', required: true, wide: true, placeholder: 'Clients/AMCA' },
+        ...(labels.length ? [{ name: 'parent', label: 'Imbriquer sous (facultatif)', type: 'select', wide: true, placeholder: 'Aucun, au premier niveau', options: labels.map((f) => [f.id, f.path.split(f.delim).join(' › ')]) }] : [])],
+      note: M.gmail ? 'Le libellé est créé dans Gmail et apparaît aussi dans la boîte en ligne.' : 'Le libellé est créé comme dossier sur le serveur de messagerie.',
+      onSubmit: async (v) => {
+        const r = await ctx.api('mail_label_create', { name: v.name, parent: v.parent || '' });
+        M.folders = r.folders; M.gmail = r.gmail;
+        saveStore(); paintFolders();
+        const f = M.folders.find((x) => x.id === r.id);
+        ctx.toast(`Libellé « ${f ? f.path : v.name} » créé.`);
+        if (then) setTimeout(() => ctx.guard(then)(r.id), 0);
+      } });
+  }
+
   // Fenêtre « Déplacer vers » : tous les dossiers et libellés, avec recherche (↑ ↓ Entrée).
   function moveModal(uids, multi = M.checked.size > 0) {
     const from = M.listFolder || M.folder;
@@ -952,10 +969,12 @@ window.CeteMail = (() => {
       <div class="card-head"><h2 class="h-m">Déplacer vers</h2><span class="caption">${n} message${n > 1 ? 's' : ''}</span></div>
       <input class="input" type="search" placeholder="Rechercher un dossier" aria-label="Rechercher un dossier" data-move-q>
       <div class="mmove-list" role="listbox" aria-label="Dossiers">${list.map((f) => `<button type="button" role="option" class="mf" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${f.depth ? `<em class="caption">${esc(f.path.split(f.delim).slice(0, -1).join(' › '))}</em>` : ''}</button>`).join('') || '<p class="empty">Aucun autre dossier.</p>'}</div>
-      <div class="acts"><button type="button" class="btn ghost" data-close>Annuler</button></div></div></div>`;
+      <div class="acts"><button type="button" class="btn secondary small left" data-new-label>${ctx.icon('plus')}Nouveau libellé</button><button type="button" class="btn ghost" data-close>Annuler</button></div></div></div>`;
     ctx.applyDynamicStyles(root);
     const close = () => { root.innerHTML = ''; };
     const q = root.querySelector('[data-move-q]');
+    // Nouveau libellé depuis cette fenêtre : les messages y sont déplacés dès sa création.
+    root.querySelector('[data-new-label]').onclick = () => { const t = q.value.trim(); close(); labelModal(t, async (id) => { if (multi) M.checked.clear(); await listAct('move', uids, { label: id }); }); };
     const visible = () => [...root.querySelectorAll('.mmove-list [role=option]')].filter((b) => !b.hidden);
     const go = ctx_guard(async (b) => { close(); if (multi) M.checked.clear(); await listAct('move', uids, { label: b.dataset.label }); });
     q.addEventListener('input', () => { const t = fold(q.value).trim(); root.querySelectorAll('.mmove-list [role=option]').forEach((b) => { b.hidden = !!t && !b.dataset.search.includes(t); }); });
@@ -1136,6 +1155,7 @@ window.CeteMail = (() => {
     // Tous les messages affichés (pages déjà chargées comprises).
     'mail-check-all': () => { const all = (M.list || []).every((m) => M.checked.has(m.uid)); if (all) M.checked.clear(); else (M.list || []).forEach((m) => M.checked.add(m.uid)); paintList(); },
     'mail-bulk-move': () => moveModal([...M.checked], true),
+    'mail-label-new': () => labelModal(),
     'mail-bulk': async (op) => { const uids = [...M.checked]; M.checked.clear(); await listAct(op, uids); },
     'mail-toggle-read': async (id) => { const g = grouped().find((x) => x.uid === Number(id)); if (g) await listAct(g.seen ? 'unread' : 'read', g.uids); },
     'mail-star': async (id) => {
