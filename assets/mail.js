@@ -16,6 +16,7 @@ window.CeteMail = (() => {
   const me = () => (conf().email || '').toLowerCase();
   const ic = (d) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
   const I = {
+    spark: 'M10 2.5L11.6 7.4L16.5 9L11.6 10.6L10 15.5L8.4 10.6L3.5 9L8.4 7.4L10 2.5ZM15.5 13.5L16.1 15.2L17.8 15.8L16.1 16.4L15.5 18.1L14.9 16.4L13.2 15.8L14.9 15.2L15.5 13.5Z',
     inbox: 'M2.5 11.5L5 4H15L17.5 11.5V16H2.5V11.5ZM2.5 11.5H7L8 13.5H12L13 11.5H17.5',
     star: 'M10 2.8L12.2 7.3L17.1 8L13.6 11.4L14.4 16.3L10 14L5.6 16.3L6.4 11.4L2.9 8L7.8 7.3L10 2.8Z',
     important: 'M3 4H13L17 10L13 16H3L6.5 10L3 4Z',
@@ -751,7 +752,10 @@ window.CeteMail = (() => {
         <button type="button" data-fmt="italic" title="Italique (⌘I)" aria-label="Italique"><i>I</i></button>
         <span class="mtools-sep"></span>
         <button type="button" data-fmt="h2" title="Titre" aria-label="Titre">Titre</button>
+        <span class="mtools-sep"></span>
+        <button type="button" class="mai-btn" data-ai-open title="Rédiger le message à partir d'une consigne">${ic(I.spark)}Rédiger avec l'IA</button>
       </div>
+      <div class="mai" data-ai hidden></div>
       <div class="input mbody" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
       <div class="msig-prev"><label class="checkline"><input type="checkbox" name="withsig" ${conf().signature_on !== false ? 'checked' : ''}><span>Signature</span></label>
         <iframe title="Aperçu de la signature" sandbox="allow-same-origin" src="api/mailview.php?sig=1" tabindex="-1"></iframe></div>
@@ -819,6 +823,65 @@ window.CeteMail = (() => {
         quoteBox.innerHTML = (o.mode === 'forward' ? fwdBlock(o.quoteOf, text) : quoteBlock(o.quoteOf, text)).replace(/^<div><br><\/div>/, '');
       }, () => { quoteBox.remove(); });
     }
+    // ---------- Rédaction assistée (Claude) ----------
+    const aiBox = form.querySelector('[data-ai]');
+    const aiMode = o.mode === 'forward' ? 'forward' : o.reply ? (o.mode === 'all' ? 'all' : 'reply') : 'new';
+    let aiPrev = null, aiLast = '';
+    const aiSetup = () => {
+      aiBox.innerHTML = `<p class="label-s">Rédaction assistée par Claude</p>
+        <p class="caption">Colle une clé API Anthropic (console.anthropic.com › API Keys). Elle est vérifiée puis chiffrée sur le serveur.</p>
+        <div class="mai-row"><input class="input" type="password" data-ai-key placeholder="sk-ant-…" autocomplete="off"><button type="button" class="btn small" data-ai-save>Enregistrer</button></div><p class="error" data-ai-err></p>`;
+      const k = aiBox.querySelector('[data-ai-key]');
+      k.focus();
+      aiBox.querySelector('[data-ai-save]').onclick = async () => {
+        const e = aiBox.querySelector('[data-ai-err]'); e.textContent = '';
+        try { const r = await ctx.api('ai_settings', { key: k.value }); ctx.S.data.ai = r.ai; aiPrompt(); ctx.toast('Clé API enregistrée.'); } catch (ex) { e.textContent = ex.message; }
+      };
+      k.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); aiBox.querySelector('[data-ai-save]').click(); } });
+    };
+    // Le corps proposé remplace tout ce qui se trouve entre « Bonjour …, » et « Bonne journée. » (les deux restent en place).
+    const aiInsert = (text) => {
+      const kids = [...body.children];
+      const g = body.querySelector('[data-greet]');
+      const end = [...kids].reverse().find((n) => /^bonne journée\.?$/i.test(n.textContent.trim()));
+      const paras = text.split(/\n{2,}/).map((p) => `<div>${esc(p.trim()).replace(/\n/g, '<br>')}</div>`).join('<div><br></div>');
+      if (g && end && kids.indexOf(end) > kids.indexOf(g)) {
+        kids.slice(kids.indexOf(g) + 1, kids.indexOf(end)).forEach((n) => n.remove());
+        end.insertAdjacentHTML('beforebegin', `${paras}<div><br></div>`);
+      } else body.insertAdjacentHTML('afterbegin', `${paras}<div><br></div>`);
+      dirty = true;
+    };
+    const aiPrompt = () => {
+      aiBox.innerHTML = `<div class="mai-row"><textarea class="input" rows="2" data-ai-q placeholder="${aiMode === 'new' ? 'Ex. : propose un rendez-vous jeudi pour lancer la refonte du site' : 'Ex. : accepte la date, demande les textes de la page d\'accueil avant vendredi'}">${esc(aiLast)}</textarea>
+          <button type="button" class="btn small" data-ai-go>${ic(I.spark)}Générer</button></div>
+        <p class="caption mai-hint" data-ai-hint>${aiMode === 'new' ? 'Claude rédige le corps du message' : 'Claude lit le mail d\'origine et rédige le corps de la réponse'} ; « Bonjour » et « Bonne journée. » restent en place. Entrée pour générer.</p><p class="error" data-ai-err></p>`;
+      const q = aiBox.querySelector('[data-ai-q]'), go = aiBox.querySelector('[data-ai-go]');
+      q.focus(); q.setSelectionRange(q.value.length, q.value.length);
+      q.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go.click(); } if (e.key === 'Escape') { aiBox.hidden = true; body.focus(); } });
+      go.onclick = async () => {
+        const prompt = q.value.trim(), err = aiBox.querySelector('[data-ai-err]');
+        if (!prompt) { q.focus(); return; }
+        aiLast = prompt; err.textContent = '';
+        go.disabled = true; q.disabled = true; go.lastChild.textContent = 'Rédaction…'; aiBox.classList.add('busy');
+        try {
+          const src = o.reply || o.forward;
+          const r = await ctx.api('mail_ai_draft', { prompt, mode: aiMode, folder: src?.folder || '', uid: o.quoteOf?.uid || 0,
+            from: o.quoteOf?.from ? full(o.quoteOf.from) : '', to: form.querySelector('[name=to]').value, subject: form.querySelector('[name=subject]').value,
+            draft: aiPrev === null ? body.innerText.replace(/^\s*bonjour[^\n]*\n/i, '').replace(/bonne journée\.?\s*$/i, '').trim() : '' });
+          if (aiPrev === null) aiPrev = body.innerHTML;
+          aiInsert(r.text);
+          aiBox.querySelector('[data-ai-hint]').innerHTML = 'Proposition insérée : relis-la avant d\'envoyer. <button type="button" class="link" data-ai-undo>Revenir au texte d\'avant</button> · <button type="button" class="link" data-ai-again>Régénérer</button>';
+          aiBox.querySelector('[data-ai-undo]').onclick = () => { if (aiPrev !== null) { body.innerHTML = aiPrev; aiPrev = null; } aiPrompt(); };
+          aiBox.querySelector('[data-ai-again]').onclick = () => { if (aiPrev !== null) body.innerHTML = aiPrev; aiPrev = null; go.click(); };
+        } catch (ex) { err.textContent = ex.message; }
+        go.disabled = false; q.disabled = false; go.lastChild.textContent = 'Générer'; aiBox.classList.remove('busy');
+      };
+    };
+    form.querySelector('[data-ai-open]').onclick = () => {
+      if (!aiBox.hidden) { aiBox.hidden = true; return; }
+      aiBox.hidden = false;
+      if (ctx.D().ai?.configured) aiPrompt(); else aiSetup();
+    };
     form.onsubmit = async (e) => {
       e.preventDefault();
       const v = Object.fromEntries(new FormData(form));
@@ -1231,6 +1294,8 @@ window.CeteMail = (() => {
     'mail-check-all': () => { const all = (M.list || []).every((m) => M.checked.has(m.uid)); if (all) M.checked.clear(); else (M.list || []).forEach((m) => M.checked.add(m.uid)); paintList(); },
     'mail-bulk-move': () => moveModal([...M.checked], true),
     'mail-label-new': () => labelModal(),
+    'ai-config': () => aiConfigModal(),
+    'ai-disconnect': async () => { if (!confirm('Retirer la clé API ? La rédaction assistée sera désactivée.')) return; const r = await ctx.api('ai_disconnect', {}); ctx.S.data.ai = r.ai; ctx.render(); ctx.toast('Clé API retirée.'); },
     'mail-bulk': async (op) => { const uids = [...M.checked]; M.checked.clear(); await listAct(op, uids); },
     'mail-toggle-read': async (id) => { const g = grouped().find((x) => x.uid === Number(id)); if (g) await listAct(g.seen ? 'unread' : 'read', g.uids); },
     'mail-star': async (id) => {
@@ -1330,7 +1395,19 @@ window.CeteMail = (() => {
           <li>Crée un <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">mot de passe d'application</a> (nom : « Dashboard Cété »). Google affiche 16 lettres.</li>
           <li>Colle-le ici : il est vérifié auprès de Gmail puis chiffré sur le serveur.</li></ol>
         <button class="btn" type="button" data-act="mail-config">Connecter la boîte Gmail</button>`;
-    return `<section class="card" id="messagerie"><div class="card-head"><h2 class="h-s">Messagerie (Gmail)</h2><span class="aside">${c.configured ? 'Connectée' : 'À configurer'}</span></div>${body}</section>`;
+    const ai = ctx.D().ai || {};
+    const aiRow = `<div class="mai-conf"><div class="list-row"><span class="avatar dark">${ic(I.spark)}</span><span class="stack"><span class="label-m">Rédaction assistée (Claude)</span>
+        <span class="caption">${ai.configured ? `Clé API enregistrée (…${esc(ai.hint)})${ai.style ? ' · style d\'écriture personnalisé' : ''}` : 'Bouton « Rédiger avec l\'IA » dans la fenêtre de rédaction : il faut une clé API Anthropic.'}</span></span></div>
+      <div class="acts-row"><button class="btn ${ai.configured ? 'ghost' : 'secondary'} small" type="button" data-act="ai-config">${ai.configured ? 'Modifier' : 'Ajouter une clé API'}</button>${ai.configured ? '<button class="btn danger small" type="button" data-act="ai-disconnect">Retirer la clé</button>' : ''}</div></div>`;
+    return `<section class="card" id="messagerie"><div class="card-head"><h2 class="h-s">Messagerie (Gmail)</h2><span class="aside">${c.configured ? 'Connectée' : 'À configurer'}</span></div>${body}${aiRow}</section>`;
+  }
+  function aiConfigModal() {
+    const ai = ctx.D().ai || {};
+    ctx.modal({ title: 'Rédaction assistée (Claude)', submit: 'Enregistrer', values: { style: ai.style || '' },
+      fields: [{ name: 'key', label: ai.configured ? `Clé API Anthropic (laisser vide pour garder …${ai.hint})` : 'Clé API Anthropic', type: 'password', wide: true, required: !ai.configured, placeholder: 'sk-ant-…' },
+        { name: 'style', label: 'Style d\'écriture (facultatif)', type: 'textarea', wide: true, rows: 4, placeholder: 'Ex. : je tutoie les clients avec qui je travaille depuis longtemps ; phrases courtes ; pas de formules trop commerciales.' }],
+      note: 'Clé à créer sur console.anthropic.com › API Keys (facturation à l\'usage sur ton compte Anthropic). Elle est vérifiée puis chiffrée sur le serveur et ne sera plus affichée.',
+      onSubmit: async (v) => { const r = await ctx.api('ai_settings', v); ctx.S.data.ai = r.ai; ctx.render(); ctx.toast('Rédaction assistée configurée.'); } });
   }
   function configModal() {
     const c = conf();

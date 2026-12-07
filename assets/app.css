@@ -833,3 +833,18 @@ body:has(#msend-stack .msend) #toasts { bottom: 180px; }
 .msend-acts { display: flex; gap: 8px; }
 .msend-acts .btn { flex: 1; }
 @media (max-width: 760px) { #msend-stack { right: 16px; bottom: 16px; } }
+
+/* Mail : rédaction assistée */
+.mtools .mai-btn { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 12px; border-radius: var(--r-full); color: var(--accent-line); background: var(--accent-soft); font: 500 12px/28px var(--font); }
+.mtools .mai-btn .ic { width: 14px; height: 14px; }
+.mtools .mai-btn:hover { background: rgba(139, 124, 240, .4); color: var(--text-primary); }
+.mai { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--r-lg); border: 1px solid var(--accent-soft); background: rgba(139, 124, 240, .07); }
+.mai-row { display: flex; gap: 8px; align-items: flex-end; }
+.mai-row .input { flex: 1; }
+.mai-row textarea.input { min-height: 0; resize: none; font-size: 13px; line-height: 20px; padding: 10px 14px; }
+.mai-row .btn .ic { width: 14px; height: 14px; }
+.mai.busy textarea { opacity: .6; }
+.mai .link { padding: 0; font: inherit; color: var(--accent-line); }
+.mai .error:empty { display: none; }
+.mai-conf { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.mai-conf .list-row { padding-left: 0; padding-right: 0; border: 0; }

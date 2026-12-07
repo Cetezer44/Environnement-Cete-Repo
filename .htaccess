@@ -17,7 +17,7 @@ RewriteRule ^p/([a-z0-9-]+)/(cover|logo|banner)$ p.php?s=$1&img=$2 [L,QSA]
 # Rien de ce qui n'est pas destiné au navigateur n'est servi : dépôt Git, configuration, sources de l'API
 RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule (^|/)\. - [F,L]
-RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|api/google\.php|api/documents\.php|api/proposals\.php|api/mail\.php)$ - [F,L]
+RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|api/google\.php|api/documents\.php|api/proposals\.php|api/mail\.php|api/site\.php|api/ai\.php)$ - [F,L]
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"

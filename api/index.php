@@ -7,6 +7,7 @@ require __DIR__ . '/documents.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/site.php';
 require __DIR__ . '/mail.php';
+require __DIR__ . '/ai.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('[cete] ' . $e->getMessage());
@@ -131,12 +132,13 @@ if ($route === 'data') {
     }
     unset($rows, $r);
     $data['settings'] = [];
-    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google', 'mail', 'mail_boxes'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
+    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google', 'mail', 'mail_boxes', 'ai'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
     $data['google'] = g_public(); // sans secret ni jeton
     $data += docs_public($pdo); // espace personnel : jamais les numéros
     $data += props_public($pdo); // propositions : jamais les mots de passe
     $data += site_public($pdo); // CMS du site cete.studio
     $data['mail'] = mail_public(); // messagerie : jamais le mot de passe
+    $data['ai'] = ai_public(); // rédaction assistée : jamais la clé API
     $data['settings']['proposals'] = ($data['settings']['proposals'] ?? []) + props_defaults();
     out($data);
 }
@@ -285,6 +287,15 @@ switch ($route) {
     case 'mail_folders':
         mail_release();
         out(['folders' => mail_folders(true, !empty($in['fresh'])), 'gmail' => mail_imap()->gmail]);
+
+    case 'ai_settings':
+        out(['ai' => ai_save($in)]);
+
+    case 'ai_disconnect':
+        out(['ai' => ai_disconnect()]);
+
+    case 'mail_ai_draft':
+        out(ai_mail_draft($in));
 
     case 'mail_move_suggest':
         out(mail_move_suggest($in));
