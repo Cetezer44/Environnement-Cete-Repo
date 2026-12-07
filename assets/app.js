@@ -203,7 +203,7 @@ function viewDashboard() {
   const pendingSync = !TIIME.ext() && D().settings.sync_request?.requestedAt;
   const syncLabel = S.tiimeBusy ? 'Lecture de Tiime…' : pendingSync ? 'Mise à jour demandée' : 'Mettre à jour les données Tiime';
   const head = topbar(`Bonjour ${S.user.name.split(' ')[0]}`, `${dateLabel} · ${k ? readingLabel(k.s) : 'aucune lecture Tiime pour le moment'}`,
-    `<button class="btn secondary" data-act="sync" ${pendingSync || S.tiimeBusy ? 'disabled' : ''}>${syncLabel}</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`);
+    `<button class="btn" data-act="sync" ${pendingSync || S.tiimeBusy ? 'disabled' : ''}>${syncLabel}</button>`);
   let hero = `<section class="card hero grow"><p class="overline">Chiffre d'affaires HT</p>${empty("Les chiffres apparaîtront après la première lecture de Tiime.")}</section>`;
   let side = '';
   if (k) {
@@ -271,7 +271,7 @@ function viewCompta() {
   const pend = pending(), send = toSend();
   const filter = (id, label) => `<button class="badge ${S.txFilter === id ? 'light' : ''}" data-act="tx-filter" data-id="${id}" aria-pressed="${S.txFilter === id}">${label}</button>`;
   const legal = D().settings.company?.legal;
-  return topbar('Comptabilité', `Exercice ${k?.y || new Date().getFullYear()}${legal ? ' · ' + legal : ''} · données Tiime`, `<button class="btn secondary" data-act="export">Exporter</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`)
+  return topbar('Comptabilité', `Exercice ${k?.y || new Date().getFullYear()}${legal ? ' · ' + legal : ''} · données Tiime`, `<button class="btn secondary" data-act="export">Exporter</button>`)
     + `<div class="row">${kpi('Trésorerie', s.treso != null ? eur(s.treso) : '—', s.asOf ? `Solde bancaire au ${dShort(s.asOf.slice(0, 10), false)}` : 'Solde bancaire')}${kpi('À encaisser', s.dueTTC != null ? eur(s.dueTTC) : '—', 'TTC, dû par les clients')}${kpi(`URSSAF ${k?.y || ''}`, s.urssaf != null ? eur(s.urssaf) : '—', s.urssafDetail || 'Prélevé sur l\'exercice')}${kpi('TVA à reverser', s.tvaEst != null ? eur(s.tvaEst) : '—', s.tvaDetail || 'Estimation Tiime')}</div>
     <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><span class="hero-tools"><span class="aside">${tx.length} opération${tx.length > 1 ? 's' : ''}</span><button class="aside" data-act="new-tx">Ajouter</button></span></div>
         <div class="row" data-filters>${filter('all', 'Toutes')}${filter('in', 'Entrantes')}${filter('out', 'Sortantes')}</div>${tx.slice(0, S.limits.tx).map(txRow).join('') || empty('Aucune transaction.')}${more('tx', tx.length, 50)}</section>
@@ -403,8 +403,7 @@ function viewClients() {
       ${vaultBlock(c)}
       ${contactsBlock(c)}
       <div><div class="card-head"><h3 class="h-s">Factures liées</h3><span class="aside">${inv.length} facture${inv.length > 1 ? 's' : ''}</span></div>
-      <div class="inv-scroll" tabindex="0" aria-label="Factures de ${esc(c.name)}">${inv.map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div></div>
-      <button class="btn block" data-act="new-invoice" data-id="${c.id}">Nouvelle facture pour ${esc(c.name)}</button></aside>`;
+      <div class="inv-scroll" tabindex="0" aria-label="Factures de ${esc(c.name)}">${inv.map((i) => { const [l, t] = INV_STATUS[i.status] || [i.status, '']; return `<button class="list-row" data-act="edit-invoice" data-id="${i.id}"><span class="stack"><span class="label-m">${i.number ? 'n° ' + esc(i.number) : 'À émettre'}</span><span class="caption">${[dShort(i.date, false), esc(i.label)].filter(Boolean).join(' · ')}</span></span><span class="amount num">${eur(i.amount_ht)}</span>${badge(l, t)}</button>`; }).join('') || empty('Aucune facture reliée.')}</div></div></aside>`;
   }
   const billed = list.filter((x) => x.ca > 0).length;
   return topbar('Clients', `${billed} client${billed > 1 ? 's' : ''} facturé${billed > 1 ? 's' : ''} en ${year} · reliés à leurs factures Tiime`, `<button class="btn secondary" data-act="import">Importer</button><button class="btn" data-act="new-client">Nouveau client</button>`)
@@ -877,7 +876,6 @@ const ACTIONS = {
     } catch (e) { toast(e.message || 'La lecture de Tiime a échoué.', true); }
     finally { S.tiimeBusy = false; await reload(); }
   },
-  'new-invoice': (id) => invoiceModal(null, Number(id) || null),
   'edit-invoice': (id) => invoiceModal(byId('invoices', id)),
   'toggle-opt': (id) => { const o = byId('optimisations', id); return save('optimisations', { id: o.id, done: o.done ? 0 : 1 }); },
   'toggle-task': (id) => { const t = byId('tasks', id); return save('tasks', { id: t.id, col: t.col === 'done' ? 'doing' : 'done' }); },
