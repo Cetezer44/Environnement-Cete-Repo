@@ -357,6 +357,25 @@ window.CeteMail = (() => {
   }
 
   // ---------- Rendu ----------
+  // Dossiers Gmail masqués dans la colonne (toujours accessibles par la recherche).
+  const HIDDEN_ROLES = ['flagged', 'important', 'all'];
+  // Recherche dans les libellés : filtre à vue (chemin complet affiché pendant la recherche), sans redessiner la colonne.
+  function filterLabels() {
+    const box = document.querySelector('.mf-labels');
+    if (!box) return;
+    const t = fold(M.labelQ).trim();
+    let n = 0;
+    box.querySelectorAll('.mf').forEach((b) => {
+      const f = folderById(b.dataset.id);
+      const ok = !t || fold(f?.path).includes(t);
+      b.hidden = !ok; n += ok;
+      b.classList.toggle('flat', !!t);
+      const label = b.querySelector('span');
+      if (label && f) label.textContent = t ? f.path.split(f.delim).join(' › ') : f.name.split(f.delim).pop();
+    });
+    const none = box.querySelector('.mf-none'); if (none) none.hidden = n > 0;
+  }
+  document.addEventListener('input', (e) => { if (e.target.matches?.('[data-label-q]')) { M.labelQ = e.target.value; filterLabels(); } });
   function folderItem(f) {
     const on = !M.clientFilter && f.id === M.folder;
     const count = f.role === 'inbox' && M.gmail && M.unread != null ? M.unread : f.unseen;
@@ -365,10 +384,12 @@ window.CeteMail = (() => {
   }
   function viewFolders() {
     if (!M.folders) return M.error && !M.list ? '' : '<p class="caption mf-wait">Chargement…</p>';
-    const sys = M.folders.filter((f) => f.role), labels = M.folders.filter((f) => !f.role);
+    const sys = M.folders.filter((f) => f.role && !HIDDEN_ROLES.includes(f.role)), labels = M.folders.filter((f) => !f.role);
     const clients = mailClients();
     return `${sys.map(folderItem).join('')}
-      ${labels.length ? `<p class="overline mf-h">Libellés</p>${labels.map(folderItem).join('')}` : ''}
+      ${labels.length ? `<p class="overline mf-h">Libellés</p>
+        ${labels.length > 3 ? `<label class="mf-search">${ctx.icon('search')}<input type="search" placeholder="Rechercher" aria-label="Rechercher un libellé" value="${esc(M.labelQ || '')}" data-label-q></label>` : ''}
+        <div class="mf-labels">${labels.map((f) => folderItem(f)).join('')}<p class="caption mf-none" hidden>Aucun libellé trouvé.</p></div>` : ''}
       ${clients.length ? `<p class="overline mf-h">Clients</p>${clients.map((c) => `<button class="mf mf-client ${M.clientFilter === c.id ? 'on' : ''}" data-act="mail-client" data-id="${c.id}" title="Échanges avec ${esc(c.name)}">${ctx.avatar(c, 'xs')}<span>${esc(c.name)}</span></button>`).join('')}` : ''}`;
   }
 
@@ -421,7 +442,7 @@ window.CeteMail = (() => {
         ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('move', 'Déplacer vers…', 'mail-bulk-move')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
         <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button></div>` : '';
     // Écrans étroits : la colonne des dossiers devient une liste déroulante.
-    const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
+    const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.filter((x) => !HIDDEN_ROLES.includes(x.role)).map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
       ${mailClients().map((x) => `<option value="c:${x.id}" ${M.clientFilter === x.id ? 'selected' : ''}>Client · ${esc(x.name)}</option>`).join('')}</select>` : '';
     return `<div class="mlist-head">${pick}<div class="mlist-title"><h2 class="h-s">${esc(title)}</h2>
         <span class="caption">${M.loading ? 'Chargement…' : `${M.total} message${M.total > 1 ? 's' : ''}${M.q ? ` pour « ${esc(M.q)} »` : ''}`}</span>
@@ -540,7 +561,13 @@ window.CeteMail = (() => {
     ctx.applyDynamicStyles(el);
     return el;
   }
-  function paintFolders() { if (onPage()) paintPart('.mfolders', viewFolders()); }
+  function paintFolders() {
+    if (!onPage()) return;
+    const had = document.activeElement?.matches?.('[data-label-q]');
+    paintPart('.mfolders', viewFolders());
+    filterLabels();
+    if (had) { const q = document.querySelector('[data-label-q]'); q?.focus(); q?.setSelectionRange(q.value.length, q.value.length); }
+  }
   function paintList() {
     if (!onPage()) return;
     const sc = document.querySelector('.mlist-scroll')?.scrollTop || 0;
@@ -1147,7 +1174,7 @@ window.CeteMail = (() => {
   function clearStore() { try { localStorage.removeItem(STORE); } catch { /* */ } M.cache.clear(); M.tcache.clear(); M.storeLoaded = false; M.booted = false; }
   function reset() { clearStore(); Object.assign(M, { folders: null, list: null, open: null, thread: null, error: '', q: '', clientFilter: 0, page: 0, unread: null, polled: false }); M.checked.clear(); IDX = null; }
 
-  function after(root) { wireFrames(root); }
+  function after(root) { wireFrames(root); filterLabels(); }
   // Appelé à chaque rendu de l'application : pastille des non-lus dans la barre latérale, sur toutes les pages.
   function tick() {
     if (conf().configured && M.unread === null && !M.polled) { M.polled = true; pollUnread(); }

@@ -737,3 +737,12 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mmove-list .mf { flex-wrap: wrap; row-gap: 0; }
 .mmove-list .mf em { flex-basis: 100%; padding-left: 28px; font-style: normal; }
 .mmove-list .mf:focus-visible { background: var(--glass-strong); color: var(--text-primary); outline: none; }
+/* Mail : recherche dans les libellés */
+.mf-search { display: flex; align-items: center; gap: 8px; margin: 0 4px 6px; padding: 7px 12px; border: 1px solid var(--border-subtle); border-radius: var(--r-full); color: var(--text-secondary); }
+.mf-search:focus-within { border-color: var(--accent-line); }
+.mf-search .ic { width: 16px; height: 16px; flex: none; }
+.mf-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: 400 13px/18px var(--font); color: var(--text-primary); }
+.mf-search input::placeholder { color: var(--text-tertiary); }
+.mf-labels { display: flex; flex-direction: column; gap: 2px; }
+.mf.flat { padding-left: 12px; }
+.mf-none { padding: 6px 12px; }
