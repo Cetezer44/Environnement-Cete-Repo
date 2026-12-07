@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Dashboard Cété — Tiime",
   "description": "Met à jour dashboard.cete.studio avec les données de Tiime, au clic sur « Mettre à jour les données Tiime ».",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "permissions": ["scripting", "tabs"],
   "host_permissions": ["https://apps.tiime.fr/*", "https://dashboard.cete.studio/*"],
   "background": { "service_worker": "background.js" },

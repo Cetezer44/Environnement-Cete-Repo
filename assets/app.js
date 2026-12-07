@@ -248,15 +248,15 @@ function salariesCard(y) {
   const label = (t) => t.label.replace(/^(Tremblais Charles|Charles Tremblais)\s*-\s*/i, '').replace(/\s*-\s*-\s*/g, ' - ');
   return `<section class="card subs"><div class="card-head"><h2 class="h-s">Salaires</h2><span class="aside">${list.length} virement${list.length > 1 ? 's' : ''}</span></div>
     <div class="minis"><div class="mini"><span class="overline">Total ${y}</span><b class="num">${eur(total)}</b></div><div class="mini"><span class="overline">Moyenne / mois</span><b class="num">${eur(total / months)}</b><span class="caption">sur ${months} mois</span></div></div>
-    <div class="inv-scroll">${list.map((t) => `<button class="list-row" data-act="edit-tx" data-id="${t.id}"><span class="stack"><span class="label-m">${esc(label(t))}</span><span class="caption">${dShort(t.date, false)}</span></span><span class="amount num">${eur(-t.amount, true)}</span></button>`).join('') || empty('Aucun virement de salaire cette année.')}</div></section>`;
+    <div class="inv-scroll">${list.map((t) => `<div class="list-row"><span class="stack"><span class="label-m">${esc(label(t))}</span><span class="caption">${dShort(t.date, false)}</span></span><span class="amount num">${eur(-t.amount, true)}</span></div>`).join('') || empty('Aucun virement de salaire cette année.')}</div></section>`;
 }
 
 function viewCompta() {
   const k = metrics(), s = k?.s || {};
   const tx = D().transactions.filter((t) => S.txFilter === 'all' || (S.txFilter === 'in') === (t.amount > 0));
-  const txRow = (t) => `<button class="list-row" data-act="edit-tx" data-id="${t.id}"><span class="round">${icon(t.amount > 0 ? 'arrow-in' : 'arrow-out')}</span>
+  const txRow = (t) => `<div class="list-row"><span class="round">${icon(t.amount > 0 ? 'arrow-in' : 'arrow-out')}</span>
     <span class="stack"><span class="label-m">${esc(t.label)}</span><span class="caption">${esc(t.category)}</span></span><span class="date">${dShort(t.date)}</span>
-    <span class="amount num ${t.amount > 0 ? '' : 'muted'}">${t.amount > 0 ? '+' : ''}${eur(t.amount, true)}</span></button>`;
+    <span class="amount num ${t.amount > 0 ? '' : 'muted'}">${t.amount > 0 ? '+' : ''}${eur(t.amount, true)}</span></div>`;
   const subs = D().subscriptions;
   const subRow = (x) => `<div class="list-row"><span class="avatar dark">${esc(x.name[0]?.toUpperCase() || '?')}</span><button class="stack" data-act="edit-sub" data-id="${x.id}"><span class="label-m">${esc(x.name)}</span><span class="caption">${esc(x.usage_label)}</span></button>
     <span class="amount num">${eur(x.amount, true)}</span><button class="toggle" role="switch" aria-checked="${x.active ? 'true' : 'false'}" aria-label="Charge ${esc(x.name)} active" data-act="toggle-sub" data-id="${x.id}"></button></div>`;
@@ -265,7 +265,7 @@ function viewCompta() {
   const legal = D().settings.company?.legal;
   return topbar('Comptabilité', `Exercice ${k?.y || new Date().getFullYear()}${legal ? ' · ' + legal : ''} · données Tiime`, `<button class="btn secondary" data-act="export">Exporter</button>`)
     + `<div class="row">${kpi('Trésorerie', s.treso != null ? eur(s.treso) : '—', s.asOf ? `Solde bancaire au ${dShort(s.asOf.slice(0, 10), false)}` : 'Solde bancaire')}${kpi('À encaisser', s.dueTTC != null ? eur(s.dueTTC) : '—', 'TTC, dû par les clients')}${kpi(`URSSAF ${k?.y || ''}`, s.urssaf != null ? eur(s.urssaf) : '—', s.urssafDetail || 'Prélevé sur l\'exercice')}${kpi('TVA à reverser', s.tvaEst != null ? eur(s.tvaEst) : '—', s.tvaDetail || 'Estimation Tiime')}</div>
-    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><span class="hero-tools"><span class="aside">${tx.length} opération${tx.length > 1 ? 's' : ''}</span><button class="aside" data-act="new-tx">Ajouter</button></span></div>
+    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Transactions</h2><span class="hero-tools"><span class="aside">${tx.length} opération${tx.length > 1 ? 's' : ''}</span></span></div>
         <div class="row" data-filters>${filter('all', 'Toutes')}${filter('in', 'Entrantes')}${filter('out', 'Sortantes')}</div>${tx.slice(0, S.limits.tx).map(txRow).join('') || empty('Aucune transaction.')}${more('tx', tx.length, 50)}</section>
       <div class="side-col"><section class="card subs"><div class="card-head"><h2 class="h-s">Charges mensuelles</h2><span class="aside">${eur(sum(subs.filter((x) => x.active).map((x) => x.amount)))} / mois</span></div>${subs.map(subRow).join('') || empty('Aucune charge mensuelle.')}
         <button class="kadd" data-act="new-sub">${icon('plus')}Ajouter une charge</button></section>${salariesCard(k?.y || new Date().getFullYear())}</div></div>
@@ -773,7 +773,6 @@ function simpleModal(entity, title, fields, row, defaults = {}) {
   modal({ title, values: row || defaults, fields, onSubmit: (v) => save(entity, { ...v, id: row?.id }),
     onDelete: row && (async () => { await api('delete', { entity, id: row.id }); await reload(); }) });
 }
-const TX_FIELDS = [{ name: 'label', label: 'Libellé', required: true, wide: true }, { name: 'category', label: 'Catégorie', wide: true }, { name: 'date', label: 'Date', type: 'date', required: true }, { name: 'amount', label: 'Montant TTC (négatif = sortie)', type: 'number', step: '0.01', required: true }];
 const SUB_FIELDS = [{ name: 'name', label: 'Libellé', required: true }, { name: 'amount', label: 'Montant mensuel (€)', type: 'number', step: '0.01', required: true }, { name: 'usage_label', label: 'Précision (loyer, abonnement, assurance…)', wide: true }];
 const OPT_FIELDS = [{ name: 'title', label: 'Action', required: true, wide: true }, { name: 'detail', label: 'Détail', wide: true }, { name: 'gain', label: 'Enjeu', placeholder: '700 à 1 000 €' }, { name: 'position', label: 'Rang', type: 'number', step: '1' }];
 
@@ -908,8 +907,6 @@ const ACTIONS = {
   'new-contact': (id) => contactModal(null, Number(id)),
   'edit-contact': (id) => contactModal((D().contacts || []).find((x) => x.id === Number(id))),
   more: (id, el) => { S.limits[id] += Number(el.dataset.step); render(); },
-  'new-tx': () => simpleModal('transactions', 'Nouvelle transaction', TX_FIELDS, null, { date: isoToday() }),
-  'edit-tx': (id) => simpleModal('transactions', 'Transaction', TX_FIELDS, byId('transactions', id)),
   'new-sub': () => simpleModal('subscriptions', 'Nouvelle charge mensuelle', SUB_FIELDS, null, { active: 1 }),
   'edit-sub': (id) => simpleModal('subscriptions', 'Charge mensuelle', SUB_FIELDS, byId('subscriptions', id)),
   'toggle-sub': (id) => { const x = byId('subscriptions', id); return save('subscriptions', { id: x.id, active: x.active ? 0 : 1 }); },

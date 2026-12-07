@@ -2,6 +2,7 @@
 const COMPANY = 74007;
 const HOME = `https://apps.tiime.fr/companies/${COMPANY}/home`;
 const INVOICES = `https://apps.tiime.fr/companies/${COMPANY}/invoice/invoices?page=1`;
+const TRANSACTIONS = `https://apps.tiime.fr/companies/${COMPANY}/account/transactions?page=1&hide_refused=false`;
 const LOGIN = 'Tiime demande une connexion : connecte-toi à Tiime dans Chrome, puis relance la mise à jour.';
 
 let running = null;
@@ -23,7 +24,12 @@ async function readTiime(fromTab) {
     await loaded(tab.id, 'apps.tiime.fr');
     const inv = await run(tab.id, readInvoices);
     if (inv.error) throw new Error(inv.error);
-    return { asOf: new Date().toISOString(), year: new Date().getFullYear(), ...home, invoices: inv.invoices, drafts: inv.drafts };
+    await chrome.tabs.update(tab.id, { url: TRANSACTIONS });
+    await loaded(tab.id, 'apps.tiime.fr');
+    const tx = await run(tab.id, readTransactions);
+    if (tx.error) throw new Error(tx.error);
+    // transactions_mode « merge » : seule la période lue (100 dernières opérations) est remplacée en base.
+    return { asOf: new Date().toISOString(), year: new Date().getFullYear(), ...home, invoices: inv.invoices, drafts: inv.drafts, transactions: tx.transactions, transactions_mode: 'merge' };
   } finally {
     chrome.tabs.remove(tab.id).catch(() => {});
   }
@@ -127,4 +133,35 @@ async function readInvoices() {
   // Même contrôle que la tâche planifiée : une page incomplète n'est jamais envoyée.
   if (rows.length < 100 || invoices.length < 80) return { error: `Liste des factures Tiime incomplète (${rows.length} lignes, ${invoices.length} factures lues) : rien n'a été envoyé.` };
   return { invoices, drafts };
+}
+
+async function readTransactions() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let last = -1, stable = 0;
+  for (let i = 0; i < 60; i++) {
+    const n = document.querySelectorAll('tds-body-row').length;
+    if (n > 0 && n === last) { if (++stable >= 3) break; } else stable = 0;
+    last = n;
+    await sleep(500);
+  }
+  const MO = { 'janv.': 0, 'févr.': 1, 'mars': 2, 'avr.': 3, 'mai': 4, 'juin': 5, 'juil.': 6, 'août': 7, 'sept.': 8, 'oct.': 9, 'nov.': 10, 'déc.': 11 };
+  const num = (s) => parseFloat(s.replace(/[^\d,\-−+]/g, '').replace('−', '-').replace(',', '.'));
+  const p2 = (v) => String(v).padStart(2, '0');
+  const txt = (el) => (el?.innerText || '').replace(/\s+/g, ' ').trim();
+  let year = new Date().getFullYear(), prevM = null;
+  const transactions = [];
+  const rows = document.querySelectorAll('tds-body-row');
+  for (const r of rows) {
+    const k = r.children;
+    const m = txt(k[1]).match(/^(\d+)\s+(\S+)/);
+    if (!m || !(m[2] in MO)) continue;
+    const mo = MO[m[2]];
+    if (prevM !== null && mo > prevM) year--; // liste de la plus récente à la plus ancienne
+    prevM = mo;
+    const amount = num(txt(k[4]));
+    if (!Number.isFinite(amount)) continue;
+    transactions.push({ date: year + '-' + p2(mo + 1) + '-' + p2(+m[1]), label: txt(k[3]).slice(0, 190), category: txt(k[5]).slice(0, 190), amount });
+  }
+  if (rows.length < 20 || transactions.length < rows.length * 0.9) return { error: `Liste des transactions Tiime incomplète (${rows.length} lignes, ${transactions.length} lues) : rien n'a été envoyé.` };
+  return { transactions };
 }
