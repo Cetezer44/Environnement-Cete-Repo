@@ -119,16 +119,46 @@ window.CeteMail = (() => {
   const personAvatar = (a, c) => (c ? ctx.avatar(c) : `<span class="avatar dark">${esc(initials(a))}</span>`);
 
   // ---------- Données ----------
+  // Copie locale (ce navigateur seulement) des dossiers et des dernières listes ouvertes : affichage immédiat,
+  // même après un rechargement, puis actualisation en arrière-plan. Effacée à la déconnexion.
+  const STORE = 'cete.mail.cache';
+  function loadStore() {
+    if (M.storeLoaded) return;
+    M.storeLoaded = true;
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (!d || d.email !== me()) return;
+      if (d.folders && !M.folders) { M.folders = d.folders; M.gmail = !!d.gmail; }
+      (d.lists || []).forEach(([k, v]) => { if (!M.cache.has(k)) M.cache.set(k, v); });
+    } catch { /* stockage indisponible ou illisible */ }
+  }
+  let storeT = null;
+  function saveStore() {
+    clearTimeout(storeT);
+    storeT = setTimeout(() => {
+      try {
+        const lists = [...M.cache.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, 12);
+        localStorage.setItem(STORE, JSON.stringify({ email: me(), gmail: M.gmail, folders: M.folders, lists }));
+      } catch { try { localStorage.removeItem(STORE); } catch { /* */ } }
+    }, 400);
+  }
+  function setCache(key, r) { M.cache.set(key, { ...r, at: Date.now() }); saveStore(); }
+  // Après une action : la liste affichée est mise à jour dans la copie locale (sans l'effacer).
+  function syncCache() {
+    const e = M.cache.get(listKey());
+    if (e && M.list) { M.cache.set(listKey(), { ...e, messages: M.list.slice(0, 60), total: M.total }); saveStore(); }
+  }
   // Premier affichage : dossiers, première page et non-lus en une seule requête (une seule connexion à Gmail).
   async function boot() {
     const seq = ++M.seq;
-    M.loading = true; M.error = '';
+    M.loading = !M.list; M.error = '';
     try {
       const r = await ctx.api('mail_boot', { ...listParams(), since: M.uidnext, fresh: M.fresh });
       M.fresh = false;
       M.folders = r.folders; M.gmail = r.gmail;
       news(r.unread);
-      if (seq === M.seq) { applyList(r.list, false); setTimeout(prefetchTop, 300); }
+      if (seq === M.seq) { applyList(r.list, false); setTimeout(warm, 300); }
+      saveStore();
     } catch (e) { M.error = e.message; }
     M.loading = false;
     paint();
@@ -154,7 +184,7 @@ window.CeteMail = (() => {
     M.listFolder = listParams().folder;
     M.list = append ? [...(M.list || []), ...r.messages] : r.messages;
     M.total = r.total; M.more = r.more;
-    if (!append) M.cache.set(listKey(), { ...r, at: Date.now() });
+    if (!append) setCache(listKey(), r);
     const known = new Set(M.list.map((m) => m.uid));
     M.checked.forEach((u) => { if (!known.has(u)) M.checked.delete(u); });
   }
@@ -170,7 +200,7 @@ window.CeteMail = (() => {
       const r = await ctx.api('mail_list', listParams());
       if (seq !== M.seq) return;
       applyList(r, M.page > 0 && keepPage);
-      if (!keepPage) setTimeout(prefetchTop, 300);
+      if (!keepPage) setTimeout(warm, 300);
       M.loading = false;
     } catch (e) {
       if (seq !== M.seq) return;
@@ -207,7 +237,26 @@ window.CeteMail = (() => {
     const hit = M.cache.get(key);
     if ((hit && Date.now() - hit.at < 60000) || M.folderFetch === key) return;
     M.folderFetch = key;
-    ctx.api('mail_list', params).then((r) => { M.cache.set(key, { ...r, at: Date.now() }); }, () => {}).finally(() => { if (M.folderFetch === key) M.folderFetch = null; });
+    return ctx.api('mail_list', params).then((r) => { setCache(key, r); }, () => {}).finally(() => { if (M.folderFetch === key) M.folderFetch = null; });
+  }
+  // Préparation en arrière-plan, une requête à la fois et seulement quand rien d'autre n'attend :
+  // les premières conversations, puis les dossiers principaux et les libellés (première visite instantanée).
+  let warming = false;
+  async function warm() {
+    if (warming) return;
+    warming = true;
+    const idle = async () => { while (M.loading || M.threadLoading || M.prefetching || M.folderFetch) await new Promise((r) => setTimeout(r, 250)); };
+    try {
+      await prefetchTop();
+      const ids = (M.folders || []).filter((f) => ['inbox', 'sent', 'drafts', 'flagged', 'junk'].includes(f.role) || !f.role).map((f) => f.id).slice(0, 10);
+      for (const id of ids) {
+        if (ctx.route() !== 'mail' || document.hidden) break;
+        const hit = M.cache.get(JSON.stringify({ folder: id, page: 0, q: '', cat: id === 'INBOX' ? M.cat : '' }));
+        if (hit && Date.now() - hit.at < 300000) continue;
+        await idle();
+        await prefetchFolder(id);
+      }
+    } finally { warming = false; }
   }
   function markSeen(uid, row) {
     if (row && !row.seen) { row.seen = true; if (M.unread) { M.unread = Math.max(0, M.unread - 1); badge(); } }
@@ -262,7 +311,6 @@ window.CeteMail = (() => {
       M.pulse = true;
       const n = fresh[0];
       ctx.toast(fresh.length > 1 ? `${fresh.length} nouveaux mails, dont ${n.from.name || n.from.email} : ${n.subject || '(sans objet)'}` : `Nouveau mail de ${n.from.name || n.from.email} : ${n.subject || '(sans objet)'}`);
-      M.cache.clear();
       const f = folderById('INBOX') || (M.folders || []).find((x) => x.role === 'inbox');
       if (f) { f.unseen = r.unread; paintFolders(); }
     }
@@ -468,7 +516,10 @@ window.CeteMail = (() => {
         <a class="btn" href="#/configuration" data-act="mail-goconf">Configurer la messagerie</a></div></section>`;
     }
     M.pulse = false;
-    if (!M.folders && !M.loading && !M.error) boot();
+    loadStore();
+    const stored = M.folders && !M.booted;
+    if (stored) { M.booted = true; const hit = M.cache.get(listKey()); if (hit && !M.list) applyList(hit, false); boot(); }
+    else if (!M.folders && !M.loading && !M.error) { M.booted = true; boot(); }
     else if (!M.list && !M.loading && !M.error) loadList();
     const acts = `<form class="msearch" data-mail-search role="search"><span class="msearch-ic">${ctx.icon('search')}</span><input class="input" name="q" value="${esc(M.q)}" placeholder="${M.gmail ? 'Rechercher (syntaxe Gmail : from:, has:attachment…)' : 'Rechercher dans les mails'}" aria-label="Rechercher dans les mails"></form>
       <button class="btn" data-act="mail-compose">${ctx.icon('plus')}Nouveau message</button>`;
@@ -723,8 +774,30 @@ window.CeteMail = (() => {
       const where = op === 'move' || op === 'label' ? ` vers « ${labelName(extra.label)} »` : '';
       ctx.toast(`${n} message${s} ${{ archive: `archivé${s}`, trash: `dans la corbeille`, spam: `signalé${s} comme spam`, inbox: `remis en boîte de réception`, delete: `supprimé${s} définitivement`, move: `déplacé${s}${where}`, label: `classé${s}${where}` }[op] || 'mis à jour'}.`);
     }
+    // Compteur du dossier mis à jour tout de suite (les messages non lus qui partent ou changent d'état).
+    const f = folderById(folder);
+    if (f && f.unseen != null) {
+      const unseenGone = rows.filter((m) => !m.seen || op === 'read').length;
+      if (op === 'unread') f.unseen += rows.length; else if (op !== 'star' && op !== 'unstar') f.unseen = Math.max(0, f.unseen - unseenGone);
+      paintFolders();
+    }
+    syncCache();
     paintList();
-    pollUnread();
+  }
+  // Compteurs de tous les dossiers relus après une action (une requête, groupée si plusieurs actions s'enchaînent).
+  let countT = null;
+  function refreshCounts() {
+    clearTimeout(countT);
+    countT = setTimeout(async () => {
+      try {
+        const r = await ctx.api('mail_folders', {});
+        const by = new Map(r.folders.map((f) => [f.id, f]));
+        (M.folders || []).forEach((f) => { const n = by.get(f.id); if (n && n.unseen != null) { f.unseen = n.unseen; f.total = n.total; } });
+        const inbox = by.get('INBOX');
+        if (inbox && inbox.unseen != null) { M.unread = inbox.unseen; badge(); }
+        paintFolders(); saveStore();
+      } catch { /* sans gravité */ }
+    }, 900);
   }
 
   // Menu du clic droit sur un mail : répondre, transférer, lu / non lu, suivi, archiver, déplacer, spam, supprimer, tâche.
@@ -804,7 +877,8 @@ window.CeteMail = (() => {
   const listUids = (uid) => { const g = grouped().find((x) => x.uid === Number(uid)); return g ? g.uids : [Number(uid)]; };
   async function act(op, folder, uids, extra = {}) {
     await ctx.api('mail_action', { folder, uids, op, ...extra });
-    M.cache.clear(); M.tcache.clear(); // les copies en mémoire ne reflètent plus la boîte
+    M.tcache.clear(); // conversations à relire ; les listes restent affichées et s'actualisent
+    refreshCounts();
   }
   const LEAVES = { archive: 'Conversation archivée.', trash: 'Conversation placée dans la corbeille.', spam: 'Conversation signalée comme spam.', inbox: 'Conversation remise dans la boîte de réception.', delete: 'Conversation supprimée définitivement.' };
   async function threadAct(op) {
@@ -829,6 +903,7 @@ window.CeteMail = (() => {
     const role = folderRole(t.folder === open.folder ? open.folder : M.listFolder || M.folder);
     const leaving = ['trash', 'spam', 'delete'].includes(op) || (op === 'archive' && role === 'inbox') || (op === 'inbox' && ['trash', 'junk'].includes(role));
     if (leaving && i >= 0) M.list = M.list.filter((m) => !rows[i].uids.includes(m.uid) && !(rows[i].thread && m.thread === rows[i].thread));
+    syncCache();
     const next = leaving ? grouped()[i] : null;
     ctx.toast(LEAVES[op]);
     if (next) openThread(next.uid); else { M.open = null; M.thread = null; paint(); }
@@ -880,7 +955,7 @@ window.CeteMail = (() => {
     'mail-folder': (id) => { M.folder = id; M.clientFilter = 0; M.q = ''; M.list = null; M.checked.clear(); M.open = null; M.thread = null; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; paintFolders(); paintReader(); loadList(); },
     'mail-client': (id) => { M.clientFilter = Number(id); M.q = ''; M.list = null; M.checked.clear(); paintFolders(); loadList(); },
     'mail-clear': () => { M.q = ''; M.clientFilter = 0; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; M.list = null; paintFolders(); loadList(); },
-    'mail-refresh': () => { M.cache.clear(); M.tcache.clear(); M.fresh = true; boot(); },
+    'mail-refresh': () => { M.tcache.clear(); M.fresh = true; boot(); },
     'mail-retry': () => { M.error = ''; M.list = null; if (!M.folders) boot(); else loadList(); if (M.open) openThread(M.open.uid, M.open.folder); },
     'mail-more': () => { M.page++; loadList(true); },
     'mail-open': (id) => openThread(Number(id)),
@@ -1011,7 +1086,8 @@ window.CeteMail = (() => {
       onSubmit: async (v) => { const r = await ctx.api('mail_settings', { ...v, signature_on: v.signature_on === 'on' }); ctx.S.data.mail = r.mail; reset(); ctx.render(); ctx.toast('Messagerie connectée.'); } });
   }
 
-  function reset() { Object.assign(M, { folders: null, list: null, open: null, thread: null, error: '', q: '', clientFilter: 0, page: 0, unread: null, polled: false }); M.checked.clear(); IDX = null; }
+  function clearStore() { try { localStorage.removeItem(STORE); } catch { /* */ } M.cache.clear(); M.tcache.clear(); M.storeLoaded = false; M.booted = false; }
+  function reset() { clearStore(); Object.assign(M, { folders: null, list: null, open: null, thread: null, error: '', q: '', clientFilter: 0, page: 0, unread: null, polled: false }); M.checked.clear(); IDX = null; }
 
   function after(root) { wireFrames(root); }
   // Appelé à chaque rendu de l'application : pastille des non-lus dans la barre latérale, sur toutes les pages.
@@ -1020,5 +1096,5 @@ window.CeteMail = (() => {
     badge();
   }
 
-  return { init: (c) => { ctx = c; }, view, after, tick, actions, configSection, compose };
+  return { init: (c) => { ctx = c; }, clearStore, view, after, tick, actions, configSection, compose };
 })();

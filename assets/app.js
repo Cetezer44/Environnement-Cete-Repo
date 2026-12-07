@@ -796,7 +796,7 @@ async function pickLogo(id) {
 // ---------- Actions ----------
 const byId = (list, id) => D()[list].find((x) => x.id === Number(id));
 const ACTIONS = {
-  logout: async () => { await api('logout', {}); S.user = null; S.data = null; boot(); },
+  logout: async () => { await api('logout', {}); MAIL.clearStore(); S.user = null; S.data = null; boot(); },
   forgot: () => { $('#login-sub').textContent = 'Le mot de passe se change dans Configuration une fois connecté. S\'il est perdu, il faut réinitialiser le compte depuis l\'hébergement (voir README).'; },
   sync: async () => { await api('sync_request', {}); await reload(); toast('Demande enregistrée. Claude relit Tiime au prochain passage de la tâche planifiée, puis les chiffres se mettent à jour ici.'); },
   'new-invoice': (id) => invoiceModal(null, Number(id) || null),
