@@ -418,7 +418,7 @@ window.CeteMail = (() => {
     const allSel = (M.list || []).length > 0 && M.list.every((m) => M.checked.has(m.uid));
     const bulk = nSel ? `<div class="mbulk"><button class="check" role="checkbox" aria-checked="${allSel}" data-act="mail-check-all" aria-label="${allSel ? 'Tout désélectionner' : 'Tout sélectionner'}" title="${allSel ? 'Tout désélectionner' : 'Tout sélectionner'}">${ctx.icon('check')}</button>
         <span class="label-s">${nSel} sélectionné${nSel > 1 ? 's' : ''}</span><button class="aside" data-act="mail-check-all">${allSel ? 'Tout désélectionner' : 'Tout sélectionner'}</button>
-        ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
+        ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('move', 'Déplacer vers…', 'mail-bulk-move')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
         <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button></div>` : '';
     // Écrans étroits : la colonne des dossiers devient une liste déroulante.
     const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
@@ -828,6 +828,37 @@ window.CeteMail = (() => {
     }, 900);
   }
 
+  // Fenêtre « Déplacer vers » : tous les dossiers et libellés, avec recherche (↑ ↓ Entrée).
+  function moveModal(uids, multi = M.checked.size > 0) {
+    const from = M.listFolder || M.folder;
+    const list = (M.folders || []).filter((f) => !['all', 'drafts', 'sent', 'important', 'flagged'].includes(f.role) && f.id !== from);
+    const root = document.getElementById('modal-root');
+    const n = uids.length;
+    root.innerHTML = `<div class="modal-back"><div class="card modal mmove" role="dialog" aria-modal="true" aria-label="Déplacer vers">
+      <div class="card-head"><h2 class="h-m">Déplacer vers</h2><span class="caption">${n} message${n > 1 ? 's' : ''}</span></div>
+      <input class="input" type="search" placeholder="Rechercher un dossier" aria-label="Rechercher un dossier" data-move-q>
+      <div class="mmove-list" role="listbox" aria-label="Dossiers">${list.map((f) => `<button type="button" role="option" class="mf" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${f.depth ? `<em class="caption">${esc(f.path.split(f.delim).slice(0, -1).join(' › '))}</em>` : ''}</button>`).join('') || '<p class="empty">Aucun autre dossier.</p>'}</div>
+      <div class="acts"><button type="button" class="btn ghost" data-close>Annuler</button></div></div></div>`;
+    ctx.applyDynamicStyles(root);
+    const close = () => { root.innerHTML = ''; };
+    const q = root.querySelector('[data-move-q]');
+    const visible = () => [...root.querySelectorAll('.mmove-list [role=option]')].filter((b) => !b.hidden);
+    const go = ctx_guard(async (b) => { close(); if (multi) M.checked.clear(); await listAct('move', uids, { label: b.dataset.label }); });
+    q.addEventListener('input', () => { const t = fold(q.value).trim(); root.querySelectorAll('.mmove-list [role=option]').forEach((b) => { b.hidden = !!t && !b.dataset.search.includes(t); }); });
+    root.querySelector('.mmove-list').addEventListener('click', (e) => { const b = e.target.closest('[role=option]'); if (b) go(b); });
+    root.querySelector('[data-close]').onclick = close;
+    root.querySelector('.modal-back').addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(); });
+    root.querySelector('.modal').addEventListener('keydown', (e) => {
+      const opts = visible(), i = opts.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); opts[Math.min(i + 1, opts.length - 1)]?.focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); if (i <= 0) q.focus(); else opts[i - 1].focus(); }
+      if (e.key === 'Enter' && document.activeElement === q) { e.preventDefault(); if (opts[0]) go(opts[0]); }
+    });
+    q.focus();
+  }
+  const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
   // Menu du clic droit sur un mail : répondre, transférer, lu / non lu, suivi, archiver, déplacer, spam, supprimer, tâche.
   function closeMenu() { document.querySelector('.mctx')?.remove(); }
   function contextMenu(e, row) {
@@ -842,7 +873,6 @@ window.CeteMail = (() => {
     const rows = (M.list || []).filter((m) => uids.includes(m.uid));
     const allSeen = rows.every((m) => m.seen), allFlag = rows.every((m) => m.flagged);
     const role = folderRole(M.listFolder || M.folder);
-    const targets = (M.folders || []).filter((f) => !['all', 'drafts', 'sent', 'important', 'flagged', 'trash', 'junk'].includes(f.role) && f.id !== (M.listFolder || M.folder));
     const item = (icon, label, op, extra = '') => `<button role="menuitem" data-op="${op}" ${extra}>${ic(I[icon])}<span>${esc(label)}</span></button>`;
     const sep = '<i role="separator"></i>';
     const m = document.createElement('div');
@@ -855,8 +885,7 @@ window.CeteMail = (() => {
       + sep
       + (role === 'inbox' ? item('archive', 'Archiver', 'archive') : '')
       + (['trash', 'junk', 'all'].includes(role) || (role === '' && M.gmail) ? item('inbox', 'Remettre dans la boîte de réception', 'inbox') : '')
-      + (targets.length ? `<button role="menuitem" aria-haspopup="true" aria-expanded="false" data-sub>${ic(I.move)}<span>Déplacer vers</span><b>›</b></button>
-        <div class="mctx-sub" role="menu" hidden>${targets.map((f) => `<button role="menuitem" data-op="move" data-label="${esc(f.id)}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span></button>`).join('')}</div>` : '')
+      + item('move', 'Déplacer vers…', 'moveto')
       + (role !== 'junk' ? item('junk', 'Signaler comme spam', 'spam') : '')
       + (['trash', 'junk'].includes(role) ? item('trash', 'Supprimer définitivement', 'delete', 'class="danger"') : item('trash', 'Supprimer', 'trash', 'class="danger"'))
       + (multi ? '' : `${sep}${item('task', 'Créer une tâche', 'task')}`);
@@ -873,9 +902,9 @@ window.CeteMail = (() => {
     m.addEventListener('click', ctx_guard(async (ev) => {
       const b = ev.target.closest('[role=menuitem]');
       if (!b) return;
-      if (b.hasAttribute('data-sub')) { const sub = m.querySelector('.mctx-sub'); sub.hidden = !sub.hidden; b.setAttribute('aria-expanded', String(!sub.hidden)); place(); if (!sub.hidden) sub.querySelector('button')?.focus(); return; }
       const op = b.dataset.op;
       closeMenu();
+      if (op === 'moveto') { moveModal(uids, multi); return; }
       if (['reply', 'replyall', 'forward', 'task'].includes(op)) {
         if (!M.open || M.open.uid !== uid || !M.thread?.messages?.length) await openThread(uid);
         const last = M.thread?.messages?.[M.thread.messages.length - 1];
@@ -992,6 +1021,7 @@ window.CeteMail = (() => {
     'mail-uncheck': () => { M.checked.clear(); paintList(); },
     // Tous les messages affichés (pages déjà chargées comprises).
     'mail-check-all': () => { const all = (M.list || []).every((m) => M.checked.has(m.uid)); if (all) M.checked.clear(); else (M.list || []).forEach((m) => M.checked.add(m.uid)); paintList(); },
+    'mail-bulk-move': () => moveModal([...M.checked], true),
     'mail-bulk': async (op) => { const uids = [...M.checked]; M.checked.clear(); await listAct(op, uids); },
     'mail-toggle-read': async (id) => { const g = grouped().find((x) => x.uid === Number(id)); if (g) await listAct(g.seen ? 'unread' : 'read', g.uids); },
     'mail-star': async (id) => {

@@ -731,3 +731,9 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mbulk .aside { margin-right: auto; font: 500 12px/16px var(--font); color: var(--text-secondary); white-space: nowrap; }
 .mbulk .aside:hover { color: var(--text-primary); }
 .mbulk .label-s { flex: none; }
+/* Mail : fenêtre « Déplacer vers » */
+.modal.mmove { max-width: 440px; gap: 14px; }
+.mmove-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; margin: 0 -8px; padding: 0 8px; }
+.mmove-list .mf { flex-wrap: wrap; row-gap: 0; }
+.mmove-list .mf em { flex-basis: 100%; padding-left: 28px; font-style: normal; }
+.mmove-list .mf:focus-visible { background: var(--glass-strong); color: var(--text-primary); outline: none; }
