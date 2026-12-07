@@ -606,7 +606,8 @@ const MAIL_SUMMARY = 'UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE'
 /** Lignes de liste (expéditeur, objet, date, drapeaux, aperçu). */
 function mail_rows(ImapClient $im, array $uids, bool $snippets = true, ?string $seq = null): array
 {
-    $items = MAIL_SUMMARY . ($im->gmail ? ' X-GM-THRID X-GM-LABELS' : '');
+    // Tout en une seule commande : en-têtes, structure et début du texte (pour l'aperçu), sans deuxième aller-retour.
+    $items = MAIL_SUMMARY . ($im->gmail ? ' X-GM-THRID X-GM-LABELS' : '') . ($snippets ? ' BODY.PEEK[TEXT]<0.2500>' : '');
     if ($seq !== null) { // page d'un dossier : par numéros de séquence, sans recherche préalable des UID
         $raw = $im->fetch($seq, $items, false);
         $uids = array_keys($raw);
@@ -615,7 +616,6 @@ function mail_rows(ImapClient $im, array $uids, bool $snippets = true, ?string $
         $raw = $im->fetch(implode(',', $uids), $items);
     }
     $rows = [];
-    $want = []; // partie texte → UID, pour les aperçus
     foreach ($raw as $uid => $r) {
         if (!isset($r['ENVELOPE']) || !in_array($uid, $uids, true)) continue; // réponse spontanée du serveur (drapeaux seuls)
         $env = $r['ENVELOPE'];
@@ -623,45 +623,48 @@ function mail_rows(ImapClient $im, array $uids, bool $snippets = true, ?string $
         $lay = mail_layout($parts);
         $flags = array_map('strtolower', array_map('strval', (array)($r['FLAGS'] ?? [])));
         $date = mail_date((string)($env[0] ?? ''), (string)($r['INTERNALDATE'] ?? ''));
+        $text = '';
+        foreach ($r as $k => $v) if (str_starts_with($k, 'BODY[TEXT]')) $text = (string)$v;
         $rows[$uid] = [
             'uid' => $uid, 'thread' => (string)($r['X-GM-THRID'] ?? ''), 'date' => $date,
             'subject' => mail_hdr($env[1] ?? ''), 'from' => mail_addr_list($env[2] ?? null)[0] ?? ['name' => '', 'email' => ''],
             'to' => mail_addr_list($env[5] ?? null), 'cc' => mail_addr_list($env[6] ?? null),
             'seen' => in_array('\\seen', $flags, true), 'flagged' => in_array('\\flagged', $flags, true), 'answered' => in_array('\\answered', $flags, true),
             'attach' => count($lay['attachments']) > 0, 'size' => (int)($r['RFC822.SIZE'] ?? 0),
-            'labels' => array_values(array_map(fn($x) => (string)$x, (array)($r['X-GM-LABELS'] ?? []))), 'snippet' => '',
+            'labels' => array_values(array_map(fn($x) => (string)$x, (array)($r['X-GM-LABELS'] ?? []))),
+            'snippet' => $snippets && $text !== '' ? mail_snippet($text, $parts) : '',
         ];
-        if ($snippets) {
-            $p = $lay['text'] ?? $lay['html'];
-            if ($p) $want[$p['part']][$uid] = $p;
-        }
-    }
-    // Aperçus : une commande par partie (texte ou HTML), toutes envoyées d'un coup.
-    $groups = [];
-    foreach ($want as $part => $list) {
-        foreach ($list as $uid => $p) $groups[$part . '|' . $p['type']][$uid] = $p;
-    }
-    $cmds = [];
-    foreach ($groups as $key => $list) {
-        [$part, $type] = explode('|', $key);
-        $cmds[] = 'UID FETCH ' . implode(',', array_keys($list)) . " (UID BODY.PEEK[$part]<0." . ($type === 'text/html' ? 6000 : 700) . '>)';
-    }
-    $res = $im->cmdMany($cmds);
-    foreach (array_values($groups) as $gi => $list) {
-        $isHtml = reset($list)['type'] === 'text/html';
-        foreach (ImapClient::fetchRows($res[$gi] ?? []) as $uid => $r) {
-            $p = $list[$uid] ?? null;
-            if (!$p) continue;
-            $body = '';
-            foreach ($r as $k => $v) if (str_starts_with($k, 'BODY[')) $body = (string)$v;
-            $txt = mail_decode_partial($body, $p['enc'], $p['charset']);
-            if ($isHtml) $txt = mail_html_to_text($txt);
-            $txt = preg_replace('/^>.*$/m', '', $txt); // citations
-            $rows[$uid]['snippet'] = mb_substr(trim(preg_replace('/\s+/u', ' ', $txt)), 0, 180);
-        }
     }
     uasort($rows, fn($a, $b) => strcmp($b['date'], $a['date']) ?: $b['uid'] <=> $a['uid']);
     return array_values($rows);
+}
+
+/**
+ * Aperçu à partir du début du corps brut (BODY[TEXT]) : pour un message en plusieurs parties, on saute les séparateurs
+ * et en-têtes MIME jusqu'à la première partie, décodée selon la structure annoncée par le serveur.
+ */
+function mail_snippet(string $raw, array $parts): string
+{
+    $leaf = $parts[0] ?? null;
+    if (!$leaf || !str_starts_with($leaf['type'], 'text/')) return '';
+    if (count($parts) > 1 || str_contains($leaf['part'], '.')) {
+        $raw = str_replace("\r\n", "\n", $raw);
+        for ($guard = 0; $guard < 5; $guard++) {
+            if (!preg_match('/^--\S+[ \t]*\n/m', $raw, $m, PREG_OFFSET_CAPTURE)) return '';
+            $rest = substr($raw, $m[0][1] + strlen($m[0][0]));
+            $end = strpos($rest, "\n\n");
+            if ($end === false) return '';
+            $headers = substr($rest, 0, $end);
+            $raw = substr($rest, $end + 2);
+            if (!preg_match('/content-type:\s*multipart\//i', $headers)) break; // partie terminale atteinte
+        }
+        $cut = preg_match('/^--\S+/m', $raw, $mm, PREG_OFFSET_CAPTURE) ? $mm[0][1] : strlen($raw);
+        $raw = substr($raw, 0, $cut);
+    }
+    $txt = mail_decode_partial($raw, $leaf['enc'], $leaf['charset']);
+    if ($leaf['type'] === 'text/html') $txt = mail_html_to_text($txt);
+    $txt = preg_replace('/^>.*$/m', '', $txt); // citations
+    return mb_substr(trim(preg_replace('/\s+/u', ' ', $txt)), 0, 180);
 }
 
 function mail_date(string $hdr, string $internal): string
@@ -759,13 +762,13 @@ function mail_thread(array $in): array
     $im = mail_imap();
     $box = mail_box((string)($in['folder'] ?? ''));
     $uid = (int)($in['uid'] ?? 0);
-    $im->open($box);
     $role = (string)($in['role'] ?? '');
     $uids = [$uid];
     $all = $im->gmail && !in_array($role, ['trash', 'junk'], true) ? mail_role_box('all') : null;
     if ($all) {
-        $first = $im->fetch((string)$uid, 'UID X-GM-THRID');
-        $thr = (string)($first[$uid]['X-GM-THRID'] ?? '');
+        // Identifiant du fil déjà connu par la liste : on va directement dans « Tous les messages » (deux allers-retours de moins).
+        $thr = preg_match('/^\d+$/', (string)($in['thread'] ?? '')) ? (string)$in['thread'] : '';
+        if ($thr === '') { $im->open($box); $thr = (string)($im->fetch((string)$uid, 'UID X-GM-THRID')[$uid]['X-GM-THRID'] ?? ''); }
         if ($thr !== '' && preg_match('/^\d+$/', $thr)) {
             $im->open($all, true);
             $found = $im->search('X-GM-THRID ' . $thr);
@@ -800,16 +803,16 @@ function mail_thread(array $in): array
         ];
     }
     usort($msgs, fn($a, $b) => strcmp($a['date'], $b['date']) ?: $a['uid'] <=> $b['uid']);
-    // « peek » : lecture anticipée (survol de la liste), sans marquer comme lu.
-    if ($unseen && empty($in['peek'])) $im->cmd('UID STORE ' . implode(',', $unseen) . ' +FLAGS.SILENT (\\Seen)', true);
+    // « peek » : lecture anticipée (survol de la liste), sans marquer comme lu. Le marquage part avec les corps, dans la même rafale.
+    $store = $unseen && empty($in['peek']) ? ['UID STORE ' . implode(',', $unseen) . ' +FLAGS.SILENT (\\Seen)'] : [];
     // Corps des derniers messages rendus tout de suite et gardés en cache : leurs cadres s'affichent sans nouvelle connexion à Gmail.
     $todo = [];
     foreach (array_slice(array_reverse(array_column($msgs, 'uid')), 0, 6) as $u) {
         $p = $bodies[$u] ?? null;
         if ($p && $p['size'] < 400_000 && mail_cache_get($box, $u) === null) $todo[$u] = $p;
     }
-    if ($todo) {
-        $res = $im->cmdMany(array_map(fn($u, $p) => "UID FETCH $u (UID BODY.PEEK[{$p['part']}])", array_keys($todo), $todo));
+    if ($todo || $store) {
+        $res = $im->cmdMany([...array_map(fn($u, $p) => "UID FETCH $u (UID BODY.PEEK[{$p['part']}])", array_keys($todo), $todo), ...$store]);
         $k = 0;
         foreach ($todo as $u => $p) {
             $row = ImapClient::fetchRows($res[$k++] ?? [])[$u] ?? [];
@@ -902,6 +905,15 @@ function mail_action(array $in): array
             if ($box !== mail_role_box('trash') && $box !== mail_role_box('junk')) api_error(422, 'La suppression définitive se fait depuis la corbeille ou le spam.');
             $im->cmd("UID STORE $set +FLAGS.SILENT (\\Deleted)");
             $im->cmd($im->has('UIDPLUS') ? "UID EXPUNGE $set" : 'EXPUNGE');
+            break;
+        case 'move': // déplacer vers un dossier ou un libellé
+            $target = mail_box((string)($in['label'] ?? ''));
+            if ($target === $box) break;
+            if ($im->gmail && $box === mail_role_box('all')) {
+                // Depuis « Tous les messages », un déplacement Gmail supprimerait le message : on ajoute le libellé et on sort de la boîte de réception.
+                $im->cmd("UID STORE $set +X-GM-LABELS (" . imap_q($target) . ')');
+                if ($target !== 'INBOX') $im->cmd("UID STORE $set -X-GM-LABELS (\\Inbox)", true);
+            } else $move($target);
             break;
         case 'label':
         case 'unlabel':

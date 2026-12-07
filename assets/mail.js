@@ -30,6 +30,8 @@ window.CeteMail = (() => {
     forward: 'M12 5L17 10L12 15M17 10H8C5 10 3 12 3 15.5',
     archive: 'M2.5 4H17.5V7.5H2.5V4ZM3.5 7.5V16H16.5V7.5M7.5 11L10 13.5L12.5 11',
     unread: 'M2.5 4.5H17.5V15.5H2.5V4.5ZM2.5 5L10 11L17.5 5',
+    read: 'M2.5 8L10 3L17.5 8V16.5H2.5V8ZM2.5 8.5L10 13L17.5 8.5',
+    move: 'M2.5 5.5V15.5H17.5V7H9.5L8 5H2.5V5.5ZM9 11.5H13M11.5 10L13 11.5L11.5 13',
     back: 'M12 5L7 10L12 15',
     clip: 'M15.5 9.5L9.8 15.2C8.2 16.8 5.7 16.8 4.1 15.2C2.5 13.6 2.5 11.1 4.1 9.5L10.2 3.4C11.3 2.3 13 2.3 14.1 3.4C15.2 4.5 15.2 6.2 14.1 7.3L8.2 13.2C7.6 13.8 6.7 13.8 6.1 13.2C5.5 12.6 5.5 11.7 6.1 11.1L11.5 5.7',
     task: 'M3 3H7V17H3V3ZM8 3H12V12H8V3ZM13 3H17V9H13V3Z',
@@ -127,7 +129,7 @@ window.CeteMail = (() => {
       M.fresh = false;
       M.folders = r.folders; M.gmail = r.gmail;
       news(r.unread);
-      if (seq === M.seq) applyList(r.list, false);
+      if (seq === M.seq) { applyList(r.list, false); setTimeout(prefetchTop, 300); }
     } catch (e) { M.error = e.message; }
     M.loading = false;
     paint();
@@ -169,6 +171,7 @@ window.CeteMail = (() => {
       const r = await ctx.api('mail_list', listParams());
       if (seq !== M.seq) return;
       applyList(r, M.page > 0 && keepPage);
+      if (!keepPage) setTimeout(prefetchTop, 300);
       M.loading = false;
     } catch (e) {
       if (seq !== M.seq) return;
@@ -185,9 +188,27 @@ window.CeteMail = (() => {
     const c = M.tcache.get(k);
     if ((c && Date.now() - c.at < 120000) || M.prefetching) return;
     M.prefetching = k;
-    ctx.api('mail_thread', { folder, uid, role: folderRole(folder), peek: true })
+    const thread = (M.list || []).find((m) => m.uid === uid)?.thread || '';
+    return ctx.api('mail_thread', { folder, uid, role: folderRole(folder), peek: true, thread })
       .then((r) => { M.tcache.set(k, { r, at: Date.now() }); }, () => {})
       .finally(() => { M.prefetching = null; });
+  }
+  // Après chaque liste : les premières conversations sont préparées à l'avance, une à la fois.
+  async function prefetchTop() {
+    for (const g of grouped().slice(0, 4)) {
+      if (ctx.route() !== 'mail' || document.hidden) return;
+      while (M.prefetching) await new Promise((r) => setTimeout(r, 200));
+      await prefetch(g.uid);
+    }
+  }
+  // Survol d'un dossier : sa première page est chargée en mémoire avant le clic.
+  function prefetchFolder(id) {
+    const params = { folder: id, page: 0, q: '', cat: id === 'INBOX' ? M.cat : '' };
+    const key = JSON.stringify(params);
+    const hit = M.cache.get(key);
+    if ((hit && Date.now() - hit.at < 60000) || M.folderFetch === key) return;
+    M.folderFetch = key;
+    ctx.api('mail_list', params).then((r) => { M.cache.set(key, { ...r, at: Date.now() }); }, () => {}).finally(() => { if (M.folderFetch === key) M.folderFetch = null; });
   }
   function markSeen(uid, row) {
     if (row && !row.seen) { row.seen = true; if (M.unread) { M.unread = Math.max(0, M.unread - 1); badge(); } }
@@ -218,7 +239,7 @@ window.CeteMail = (() => {
     M.thread = null; M.threadLoading = true;
     paintList(); paintReader();
     try {
-      const r = await ctx.api('mail_thread', { folder, uid, role: folderRole(folder) });
+      const r = await ctx.api('mail_thread', { folder, uid, role: folderRole(folder), thread: row?.thread || '' });
       if (seq !== M.tseq) return;
       show(r);
       r.messages.forEach((m) => { m.seen = true; });
@@ -266,6 +287,13 @@ window.CeteMail = (() => {
     if (!b) return;
     clearTimeout(hoverT);
     hoverT = setTimeout(() => prefetch(Number(b.dataset.id)), 150);
+  });
+  let hoverF = null;
+  document.addEventListener('mouseover', (e) => {
+    const b = e.target.closest?.('.mf[data-act="mail-folder"]');
+    if (!b) return;
+    clearTimeout(hoverF);
+    hoverF = setTimeout(() => prefetchFolder(b.dataset.id), 120);
   });
 
   function badge() {
@@ -331,7 +359,8 @@ window.CeteMail = (() => {
           ${c || labels.length ? `<span class="mrow-tags">${c ? `<span class="badge info">${esc(c.name)}</span>` : ''}${labels.map((l) => `<span class="badge">${esc(labelName(l))}</span>`).join('')}</span>` : ''}
         </span>
       </button>
-      <button class="mstar ${g.flagged ? 'on' : ''}" data-act="mail-star" data-id="${g.uid}" aria-pressed="${g.flagged}" aria-label="${g.flagged ? 'Retirer le suivi' : 'Suivre'}" title="${g.flagged ? 'Suivi' : 'Suivre'}">${ic(I.star)}</button>
+      <span class="mrow-acts"><button class="mtog" data-act="mail-toggle-read" data-id="${g.uid}" aria-label="${g.seen ? 'Marquer comme non lu' : 'Marquer comme lu'}" title="${g.seen ? 'Marquer comme non lu' : 'Marquer comme lu'}">${ic(g.seen ? I.unread : I.read)}</button>
+      <button class="mstar ${g.flagged ? 'on' : ''}" data-act="mail-star" data-id="${g.uid}" aria-pressed="${g.flagged}" aria-label="${g.flagged ? 'Retirer le suivi' : 'Suivre'}" title="${g.flagged ? 'Suivi' : 'Suivre'}">${ic(I.star)}</button></span>
     </div>`;
   }
   function listHead() {
@@ -665,6 +694,107 @@ window.CeteMail = (() => {
   }
 
   // ---------- Actions ----------
+  // Action sur des lignes de la liste (sélection, clic droit, boutons de ligne). Les messages qui quittent le dossier disparaissent.
+  async function listAct(op, uids, extra = {}) {
+    if (!uids.length) return;
+    const folder = M.listFolder || M.folder;
+    if (op === 'delete' && !confirm(`Supprimer définitivement ${uids.length > 1 ? `ces ${uids.length} messages` : 'ce message'} ? Impossible de revenir en arrière.`)) return;
+    await act(op, folder, uids, extra);
+    const n = uids.length, s = n > 1 ? 's' : '';
+    const rows = (M.list || []).filter((m) => uids.includes(m.uid));
+    if (op === 'read' || op === 'unread') {
+      rows.forEach((m) => { m.seen = op === 'read'; });
+      if (op === 'unread' && M.open && uids.includes(M.open.uid)) { M.open = null; M.thread = null; paintReader(); }
+    } else if (op === 'star' || op === 'unstar') {
+      rows.forEach((m) => { m.flagged = op === 'star'; });
+    } else {
+      const role = folderRole(folder);
+      const stays = (op === 'archive' && role !== 'inbox') || (op === 'inbox' && !['trash', 'junk'].includes(role)) || op === 'label';
+      if (!stays) {
+        M.list = (M.list || []).filter((m) => !uids.includes(m.uid));
+        if (M.open && uids.includes(M.open.uid)) { M.open = null; M.thread = null; paintReader(); }
+      }
+      const where = op === 'move' || op === 'label' ? ` vers « ${labelName(extra.label)} »` : '';
+      ctx.toast(`${n} message${s} ${{ archive: `archivé${s}`, trash: `dans la corbeille`, spam: `signalé${s} comme spam`, inbox: `remis en boîte de réception`, delete: `supprimé${s} définitivement`, move: `déplacé${s}${where}`, label: `classé${s}${where}` }[op] || 'mis à jour'}.`);
+    }
+    paintList();
+    pollUnread();
+  }
+
+  // Menu du clic droit sur un mail : répondre, transférer, lu / non lu, suivi, archiver, déplacer, spam, supprimer, tâche.
+  function closeMenu() { document.querySelector('.mctx')?.remove(); }
+  function contextMenu(e, row) {
+    const uid = Number(row.dataset.uid);
+    const g = grouped().find((x) => x.uid === uid);
+    if (!g) return;
+    e.preventDefault();
+    closeMenu();
+    // Clic droit sur une ligne cochée : le menu agit sur toute la sélection.
+    const multi = M.checked.size > 1 && g.uids.every((u) => M.checked.has(u));
+    const uids = multi ? [...M.checked] : g.uids;
+    const rows = (M.list || []).filter((m) => uids.includes(m.uid));
+    const allSeen = rows.every((m) => m.seen), allFlag = rows.every((m) => m.flagged);
+    const role = folderRole(M.listFolder || M.folder);
+    const targets = (M.folders || []).filter((f) => !['all', 'drafts', 'sent', 'important', 'flagged', 'trash', 'junk'].includes(f.role) && f.id !== (M.listFolder || M.folder));
+    const item = (icon, label, op, extra = '') => `<button role="menuitem" data-op="${op}" ${extra}>${ic(I[icon])}<span>${esc(label)}</span></button>`;
+    const sep = '<i role="separator"></i>';
+    const m = document.createElement('div');
+    m.className = 'mctx card';
+    m.setAttribute('role', 'menu');
+    m.setAttribute('aria-label', multi ? `${uids.length} messages` : g.subject || 'Message');
+    m.innerHTML = (multi ? `<p class="caption mctx-h">${uids.length} messages sélectionnés</p>` : `${item('reply', 'Répondre', 'reply')}${item('replyAll', 'Répondre à tous', 'replyall')}${item('forward', 'Transférer', 'forward')}${sep}`)
+      + item(allSeen ? 'unread' : 'read', allSeen ? 'Marquer comme non lu' : 'Marquer comme lu', allSeen ? 'unread' : 'read')
+      + item('star', allFlag ? 'Retirer le suivi' : 'Suivre', allFlag ? 'unstar' : 'star')
+      + sep
+      + (role === 'inbox' ? item('archive', 'Archiver', 'archive') : '')
+      + (['trash', 'junk', 'all'].includes(role) || (role === '' && M.gmail) ? item('inbox', 'Remettre dans la boîte de réception', 'inbox') : '')
+      + (targets.length ? `<button role="menuitem" aria-haspopup="true" aria-expanded="false" data-sub>${ic(I.move)}<span>Déplacer vers</span><b>›</b></button>
+        <div class="mctx-sub" role="menu" hidden>${targets.map((f) => `<button role="menuitem" data-op="move" data-label="${esc(f.id)}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span></button>`).join('')}</div>` : '')
+      + (role !== 'junk' ? item('junk', 'Signaler comme spam', 'spam') : '')
+      + (['trash', 'junk'].includes(role) ? item('trash', 'Supprimer définitivement', 'delete', 'class="danger"') : item('trash', 'Supprimer', 'trash', 'class="danger"'))
+      + (multi ? '' : `${sep}${item('task', 'Créer une tâche', 'task')}`);
+    document.body.append(m);
+    ctx.applyDynamicStyles(m);
+    // Position : au pointeur, sans sortir de la fenêtre.
+    const place = () => {
+      const r = m.getBoundingClientRect();
+      m.style.left = Math.max(8, Math.min(e.clientX, innerWidth - r.width - 8)) + 'px';
+      m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - r.height - 8)) + 'px';
+    };
+    place();
+    m.querySelector('[role=menuitem]')?.focus();
+    m.addEventListener('click', ctx_guard(async (ev) => {
+      const b = ev.target.closest('[role=menuitem]');
+      if (!b) return;
+      if (b.hasAttribute('data-sub')) { const sub = m.querySelector('.mctx-sub'); sub.hidden = !sub.hidden; b.setAttribute('aria-expanded', String(!sub.hidden)); place(); if (!sub.hidden) sub.querySelector('button')?.focus(); return; }
+      const op = b.dataset.op;
+      closeMenu();
+      if (['reply', 'replyall', 'forward', 'task'].includes(op)) {
+        if (!M.open || M.open.uid !== uid || !M.thread?.messages?.length) await openThread(uid);
+        const last = M.thread?.messages?.[M.thread.messages.length - 1];
+        if (!last) return;
+        if (op === 'task') taskFromMail(); else startReply(last.uid, { reply: 'one', replyall: 'all', forward: 'forward' }[op]);
+        return;
+      }
+      if (multi) M.checked.clear();
+      await listAct(op, uids, b.dataset.label ? { label: b.dataset.label } : {});
+    }));
+    m.addEventListener('keydown', (ev) => {
+      const items = [...m.querySelectorAll('[role=menuitem]')].filter((x) => x.offsetParent);
+      const i = items.indexOf(document.activeElement);
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+      if (ev.key === 'ArrowUp') { ev.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+      if (ev.key === 'Escape') { ev.preventDefault(); closeMenu(); row.querySelector('.mrow-main')?.focus(); }
+    });
+  }
+  document.addEventListener('contextmenu', (e) => {
+    const row = e.target.closest?.('.mlist .mrow');
+    if (row && ctx.route() === 'mail') contextMenu(e, row); else closeMenu();
+  });
+  document.addEventListener('mousedown', (e) => { if (!e.target.closest('.mctx')) closeMenu(); });
+  document.addEventListener('scroll', closeMenu, true);
+  window.addEventListener('blur', closeMenu);
+  window.addEventListener('hashchange', closeMenu);
   const listUids = (uid) => { const g = grouped().find((x) => x.uid === Number(uid)); return g ? g.uids : [Number(uid)]; };
   async function act(op, folder, uids, extra = {}) {
     await ctx.api('mail_action', { folder, uids, op, ...extra });
@@ -752,14 +882,8 @@ window.CeteMail = (() => {
     'mail-close': () => { M.open = null; M.thread = null; paintList(); paintReader(); },
     'mail-check': (id) => { const u = listUids(id); const all = u.every((x) => M.checked.has(x)); u.forEach((x) => (all ? M.checked.delete(x) : M.checked.add(x))); paintList(); },
     'mail-uncheck': () => { M.checked.clear(); paintList(); },
-    'mail-bulk': async (op) => {
-      const uids = [...M.checked];
-      await act(op, M.listFolder || M.folder, uids);
-      M.checked.clear();
-      if (op === 'read' || op === 'unread') { (M.list || []).forEach((m) => { if (uids.includes(m.uid)) m.seen = op === 'read'; }); paintList(); }
-      else { M.list = (M.list || []).filter((m) => !uids.includes(m.uid)); if (M.open && uids.includes(M.open.uid)) { M.open = null; M.thread = null; paintReader(); } paintList(); ctx.toast(`${uids.length} message${uids.length > 1 ? 's' : ''} : ${{ archive: 'archivés', trash: 'dans la corbeille' }[op] || 'mis à jour'}.`); }
-      pollUnread();
-    },
+    'mail-bulk': async (op) => { const uids = [...M.checked]; M.checked.clear(); await listAct(op, uids); },
+    'mail-toggle-read': async (id) => { const g = grouped().find((x) => x.uid === Number(id)); if (g) await listAct(g.seen ? 'unread' : 'read', g.uids); },
     'mail-star': async (id) => {
       const r = (M.list || []).find((m) => m.uid === Number(id));
       if (!r) return;

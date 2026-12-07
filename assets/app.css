@@ -697,6 +697,24 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mbody blockquote { margin: 4px 0 0 4px; padding-left: 12px; border-left: 2px solid var(--border-strong); color: var(--text-secondary); }
 .mbody .msig-c, .mbody .caption { color: var(--text-secondary); }
 .nav-count.pulse { position: relative; animation: mpulse 1.6s ease-out 3; }
-.nav-count.pulse::after { content: ""; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bg-inverse); box-shadow: 0 0 0 2px var(--bg); }
 @keyframes mpulse { 0% { box-shadow: 0 0 0 0 rgba(199, 179, 160, .7); } 100% { box-shadow: 0 0 0 10px rgba(199, 179, 160, 0); } }
 @media (prefers-reduced-motion: reduce) { .nav-count.pulse { animation: none; } }
+/* Mail : boutons de ligne et menu du clic droit */
+.mrow-acts { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mtog { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-full); color: var(--text-secondary); opacity: 0; transition: opacity .15s; }
+.mtog .ic { width: 16px; height: 16px; }
+.mtog:hover { color: var(--text-primary); background: var(--glass-strong); }
+.mrow:hover .mtog, .mtog:focus-visible { opacity: 1; }
+.mrow-acts > .mstar { opacity: 0; }
+.mrow:hover .mrow-acts > .mstar, .mrow-acts > .mstar.on, .mrow-acts > .mstar:focus-visible { opacity: 1; }
+.mctx { position: fixed; z-index: 70; min-width: 240px; max-width: 300px; padding: 6px; border-radius: var(--r-lg); background: #161617; border-color: var(--border-strong); box-shadow: 0 18px 50px rgba(0, 0, 0, .55); display: flex; flex-direction: column; }
+.mctx button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: var(--r-md); font: 500 13px/18px var(--font); color: var(--text-primary); text-align: left; }
+.mctx button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mctx button b { color: var(--text-secondary); font-weight: 400; }
+.mctx button .ic { width: 16px; height: 16px; color: var(--text-secondary); }
+.mctx button:hover, .mctx button:focus-visible { background: var(--glass-strong); outline: none; }
+.mctx button.danger, .mctx button.danger .ic { color: var(--accent-line); }
+.mctx i[role=separator] { height: 1px; margin: 5px 6px; background: var(--border-subtle); }
+.mctx-h { padding: 6px 10px 8px; }
+.mctx-sub { max-height: 240px; overflow-y: auto; margin: 2px 0 4px; padding-left: 6px; border-left: 1px solid var(--border-subtle); }
+.mctx-sub button { padding-left: calc(10px + var(--d, 0) * 12px); }
