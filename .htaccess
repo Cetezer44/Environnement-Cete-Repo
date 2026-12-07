@@ -17,15 +17,18 @@ RewriteRule ^p/([a-z0-9-]+)/(cover|logo|banner)$ p.php?s=$1&img=$2 [L,QSA]
 # Rien de ce qui n'est pas destiné au navigateur n'est servi : dépôt Git, configuration, sources de l'API
 RewriteCond %{REQUEST_URI} !^/\.well-known/
 RewriteRule (^|/)\. - [F,L]
-RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|api/google\.php|api/documents\.php|api/proposals\.php)$ - [F,L]
+RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|api/google\.php|api/documents\.php|api/proposals\.php|api/mail\.php)$ - [F,L]
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
-  Header always set X-Frame-Options "DENY"
   Header always set Referrer-Policy "same-origin"
   Header always set X-Robots-Tag "noindex, nofollow"
+  # Le lecteur de mails (api/mailview.php) pose sa propre politique : cadre isolé, sans script, styles des messages autorisés.
+  <If "%{REQUEST_URI} !~ m#^/api/mailview\.php#">
+    Header always set X-Frame-Options "DENY"
+    Header always set Content-Security-Policy "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  </If>
   Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
-  Header always set Content-Security-Policy "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 </IfModule>
 
 AddType application/manifest+json .webmanifest

@@ -165,7 +165,7 @@ function viewSetup() {
 }
 
 // ---------- Écrans de l'application ----------
-const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propales', 'present'], ['cms', 'CMS', 'globe'], ['calendrier', 'Calendrier', 'calendar'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
+const NAV = [['dashboard', 'Dashboard', 'grid'], ['comptabilite', 'Comptabilité', 'wallet'], ['clients', 'Clients', 'users'], ['projets', 'Projets', 'kanban'], ['propositions', 'Propales', 'present'], ['cms', 'CMS', 'globe'], ['calendrier', 'Calendrier', 'calendar'], ['mail', 'Mail', 'mail'], ['perso', 'Espace personnel', 'lock'], ['configuration', 'Configuration', 'settings']];
 const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]; return NAV.some((n) => n[0] === r) ? r : 'dashboard'; };
 function shell(content) {
   const r = route();
@@ -321,7 +321,9 @@ function gmailUrl() {
   const u = /@gmail\.com$/i.test(S.user?.email || '') ? `?authuser=${encodeURIComponent(S.user.email)}` : '';
   return `https://mail.google.com/mail/${u}#inbox?compose=new`;
 }
-const mailLink = (email, label, cls, inner) => `<a class="${cls}" href="${esc(gmailUrl())}" target="_blank" rel="noopener noreferrer" data-mail="${esc(email)}" title="Nouveau message à ${esc(email)} (adresse copiée, ⌘V dans « À »)" aria-label="Écrire à ${esc(label)}">${inner}</a>`;
+const mailLink = (email, label, cls, inner) => D().mail?.configured
+  ? `<a class="${cls}" href="#/mail?to=${encodeURIComponent(email)}" title="Écrire à ${esc(email)}" aria-label="Écrire à ${esc(label)}">${inner}</a>`
+  : `<a class="${cls}" href="${esc(gmailUrl())}" target="_blank" rel="noopener noreferrer" data-mail="${esc(email)}" title="Nouveau message à ${esc(email)} (adresse copiée, ⌘V dans « À »)" aria-label="Écrire à ${esc(label)}">${inner}</a>`;
 const copyBtn = (email, label) => `<button class="icon-btn" data-act="copy-email" data-email="${esc(email)}" title="Copier ${esc(email)}" aria-label="Copier l'adresse de ${esc(label)}">${icon('copy')}</button>`;
 
 // Sur Mac, le dossier Dropbox s'ouvre dans le Finder via la petite app « Cete Finder » (lien cete-finder://, sans fenêtre) ; ⌥-clic garde la version web.
@@ -351,7 +353,8 @@ function contactRow({ act, id, over, name, sub, email, phone }) {
 function contactsBlock(c) {
   const extra = (D().contacts || []).filter((x) => x.client_id === c.id);
   const n = extra.length + (c.contact || c.email ? 1 : 0);
-  return `<div><div class="card-head"><h3 class="h-s">Contacts</h3><span class="aside">${n} contact${n > 1 ? 's' : ''}</span></div>
+  const mails = D().mail?.configured && (c.email || extra.some((x) => x.email) || c.website) ? `<a class="aside" href="#/mail?client=${c.id}" title="Mails échangés avec ${esc(c.name)}">Voir les mails</a> · ` : '';
+  return `<div><div class="card-head"><h3 class="h-s">Contacts</h3><span class="aside">${mails}${n} contact${n > 1 ? 's' : ''}</span></div>
     ${contactRow({ act: 'edit-billing', id: c.id, over: 'Facturation', name: c.contact, sub: [c.email, c.phone].filter(Boolean).join(' · '), email: c.email, phone: c.phone })}
     ${extra.map((x) => contactRow({ act: 'edit-contact', id: x.id, name: x.name, sub: [x.role, x.email, x.phone].filter(Boolean).join(' · '), email: x.email, phone: x.phone })).join('')}
     <button class="kadd more" data-act="new-contact" data-id="${c.id}">${icon('plus')}Ajouter un contact</button></div>`;
@@ -373,7 +376,7 @@ function linksModal(c) {
   modal({ title: `Raccourcis · ${c.name}`, values: { dropbox_url: c.dropbox_url || '', figma_url: c.figma_url || '', website: c.website || '', email: c.email || '' },
     fields: [{ name: 'dropbox_url', label: 'Dossier Dropbox', wide: true, placeholder: 'https://www.dropbox.com/home/…' }, { name: 'figma_url', label: 'Figma', wide: true, placeholder: 'https://www.figma.com/files/project/… ou /design/…' },
       { name: 'website', label: 'Site internet', wide: true, placeholder: 'client.fr' }, { name: 'email', label: 'E-mail du client', type: 'email', wide: true }],
-    note: 'L\'e-mail ouvre un nouveau message dans Gmail, adressé au client.',
+    note: 'L\'e-mail ouvre un nouveau message adressé au client (page Mail, ou Gmail si la messagerie n\'est pas connectée).',
     onSubmit: (v) => save('clients', { ...v, id: c.id }) });
 }
 
@@ -473,11 +476,12 @@ function viewConfig() {
   const notif = (st.notifications || []).map((n, i) => `<div class="pref"><span class="stack"><span class="label-m">${esc(n.name)}</span><span class="caption">${esc(n.detail)}</span></span>
     <button type="button" class="toggle" role="switch" aria-checked="${n.on ? 'true' : 'false'}" aria-label="${esc(n.name)}" data-act="toggle-pref" data-group="notifications" data-id="${i}"></button></div>`).join('');
   return `<form id="config-form">${topbar('Configuration', 'Entreprise, facturation, connexions et notifications', `<button class="btn ghost" type="button" data-act="config-cancel">Annuler</button><button class="btn" type="submit">Enregistrer</button>`)}</form>
-    <div class="settings"><nav class="card subnav" aria-label="Sections">${[['entreprise', 'Entreprise'], ['facturation', 'Facturation'], ['agendas', 'Agendas'], ['connexions', 'Connexions'], ['notifications', 'Notifications'], ['compte', 'Compte et sécurité']].map(([id, l], i) => `<a href="#/configuration" data-act="scroll" data-id="${id}" class="${i ? '' : 'on'}">${l}</a>`).join('')}</nav>
+    <div class="settings"><nav class="card subnav" aria-label="Sections">${[['entreprise', 'Entreprise'], ['facturation', 'Facturation'], ['agendas', 'Agendas'], ['messagerie', 'Messagerie'], ['connexions', 'Connexions'], ['notifications', 'Notifications'], ['compte', 'Compte et sécurité']].map(([id, l], i) => `<a href="#/configuration" data-act="scroll" data-id="${id}" class="${i ? '' : 'on'}">${l}</a>`).join('')}</nav>
     <div class="col grow">
       <section class="card" id="entreprise"><div class="card-head"><h2 class="h-s">Entreprise</h2></div><div class="form-grid">${fields('company', COMPANY_FIELDS, co)}</div></section>
       <section class="card" id="facturation"><div class="card-head"><h2 class="h-s">Facturation</h2></div><div class="form-grid">${fields('billing', BILLING_FIELDS, bi)}</div></section>
       ${googleSection()}
+      ${MAIL.configSection()}
       <div class="row"><section class="card grow" id="connexions"><div class="card-head"><h2 class="h-s">Connexions</h2></div>${conn || empty('Aucune connexion déclarée.')}
           <p class="note">Repères déclaratifs. Seule la lecture de Tiime alimente l'application, via la tâche planifiée de Claude.</p></section>
         <section class="card grow" id="notifications"><div class="card-head"><h2 class="h-s">Notifications</h2></div>${notif || empty('Aucune préférence.')}
@@ -642,7 +646,7 @@ function docNumModal(n, docId) {
 async function docReveal(id) { const r = await api('doc_reveal', { id }); return r.value; }
 
 // ---------- Rendu ----------
-const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), propositions: () => PROPS.view(), cms: () => SITE.view(), perso: viewPerso, configuration: viewConfig };
+const VIEWS = { dashboard: viewDashboard, comptabilite: viewCompta, clients: viewClients, projets: viewProjets, calendrier: () => CAL.view(), propositions: () => PROPS.view(), cms: () => SITE.view(), mail: () => MAIL.view(), perso: viewPerso, configuration: viewConfig };
 function render() {
   const app = $('#app');
   const focusKey = document.activeElement?.dataset?.change;
@@ -653,6 +657,8 @@ function render() {
   if (route() === 'perso') persoAfter(app);
   if (route() === 'propositions') PROPS.after(app);
   if (route() === 'cms') SITE.after(app);
+  if (route() === 'mail') MAIL.after(app);
+  MAIL.tick();
   if (S.newTaskCol) $('.knew input[name=title]')?.focus();
   else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
 }
@@ -851,7 +857,7 @@ const ACTIONS = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
-  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act] || PROPS.actions[el.dataset.act] || SITE.actions[el.dataset.act];
+  const act = ACTIONS[el.dataset.act] || CAL.actions[el.dataset.act] || PROPS.actions[el.dataset.act] || SITE.actions[el.dataset.act] || MAIL.actions[el.dataset.act];
   if (!act) return;
   if (el.dataset.act === 'scroll') e.preventDefault();
   guard(act)(el.dataset.id, el);
@@ -931,6 +937,9 @@ const PROPS = window.CeteProposals;
 PROPS.init({ S, api, apiUpload, esc, icon, empty, topbar, render, modal, toast, guard, badge, isoToday, D: () => D() });
 const SITE = window.CeteSite;
 SITE.init({ S, api, apiUpload, esc, icon, empty, topbar, render, modal, toast, guard, D: () => D(), reload });
+const MAIL = window.CeteMail;
+MAIL.init({ S, api, apiUpload, esc, icon, empty, topbar, render, route, modal, toast, guard, applyDynamicStyles, avatar, badge, clientById, D: () => D(), reload,
+  refresh: async () => { S.data = await api('data'); } });
 
 window.addEventListener('hashchange', () => { if (S.user && S.data) { S.newTaskCol = null; S.revealed = {}; S.docRevealed = {}; S.showDocs = true; render(); window.scrollTo(0, 0); } });
 

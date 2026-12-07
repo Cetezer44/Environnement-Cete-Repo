@@ -1,0 +1,767 @@
+// Environnement Cete — page « Mail » : la boîte Gmail de Cété Studio (IMAP/SMTP, mot de passe d'application).
+// Dossiers et libellés, onglets Gmail (Principale, Promotions…), recherche, conversations, réponse, transfert, pièces jointes.
+// Chaque mail est relié à un client quand l'adresse (ou le domaine) de l'expéditeur ou d'un destinataire est connue
+// dans la base clients ou les contacts. Les corps de message s'affichent dans un cadre isolé (api/mailview.php).
+'use strict';
+
+window.CeteMail = (() => {
+  let ctx; // { S, api, apiUpload, esc, icon, empty, topbar, render, route, modal, toast, guard, D, reload, refresh, avatar, badge, clientById }
+  const M = {
+    folders: null, gmail: false, folder: 'INBOX', cat: 'primary', q: '', clientFilter: 0, page: 0,
+    list: null, total: 0, more: false, loading: false, error: '', checked: new Set(),
+    open: null, thread: null, threadLoading: false, expanded: new Set(), unread: null, seq: 0,
+  };
+  const esc = (s) => ctx.esc(s);
+  const conf = () => ctx.D()?.mail || {};
+  const me = () => (conf().email || '').toLowerCase();
+  const ic = (d) => `<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`;
+  const I = {
+    inbox: 'M2.5 11.5L5 4H15L17.5 11.5V16H2.5V11.5ZM2.5 11.5H7L8 13.5H12L13 11.5H17.5',
+    star: 'M10 2.8L12.2 7.3L17.1 8L13.6 11.4L14.4 16.3L10 14L5.6 16.3L6.4 11.4L2.9 8L7.8 7.3L10 2.8Z',
+    important: 'M3 4H13L17 10L13 16H3L6.5 10L3 4Z',
+    sent: 'M17.5 2.5L9 11M17.5 2.5L12 17.5L9 11L2.5 8L17.5 2.5Z',
+    drafts: 'M12.5 3.5L16.5 7.5L7 17H3V13L12.5 3.5Z',
+    all: 'M2.5 4H17.5V7.5H2.5V4ZM3.5 7.5V16H16.5V7.5M8 10.5H12',
+    junk: 'M10 2.5L17.5 16H2.5L10 2.5ZM10 8V11.5M10 14V14.01',
+    trash: 'M4 6H16M8 6V4H12V6M5.5 6L6.5 17H13.5L14.5 6M8.5 9V14M11.5 9V14',
+    label: 'M3 3H10L17 10L10 17L3 10V3ZM6.5 6.5V6.51',
+    reply: 'M8 5L3 10L8 15M3 10H12C15 10 17 12 17 15.5',
+    replyAll: 'M7 5L2 10L7 15M11 5L6 10L11 15M6 10H13C16 10 18 12 18 15.5',
+    forward: 'M12 5L17 10L12 15M17 10H8C5 10 3 12 3 15.5',
+    archive: 'M2.5 4H17.5V7.5H2.5V4ZM3.5 7.5V16H16.5V7.5M7.5 11L10 13.5L12.5 11',
+    unread: 'M2.5 4.5H17.5V15.5H2.5V4.5ZM2.5 5L10 11L17.5 5',
+    back: 'M12 5L7 10L12 15',
+    clip: 'M15.5 9.5L9.8 15.2C8.2 16.8 5.7 16.8 4.1 15.2C2.5 13.6 2.5 11.1 4.1 9.5L10.2 3.4C11.3 2.3 13 2.3 14.1 3.4C15.2 4.5 15.2 6.2 14.1 7.3L8.2 13.2C7.6 13.8 6.7 13.8 6.1 13.2C5.5 12.6 5.5 11.7 6.1 11.1L11.5 5.7',
+    task: 'M3 3H7V17H3V3ZM8 3H12V12H8V3ZM13 3H17V9H13V3Z',
+    link: 'M8.5 11.5L11.5 8.5M7 9.5L5 11.5C3.9 12.6 3.9 14.4 5 15.5C6.1 16.6 7.9 16.6 9 15.5L11 13.5M9 6.5L11 4.5C12.1 3.4 13.9 3.4 15 4.5C16.1 5.6 16.1 7.4 15 8.5L13 10.5',
+    more: 'M5 10H5.01M10 10H10.01M15 10H15.01',
+    img: 'M3 4H17V16H3V4ZM3 13L7.5 9L11 12L13 10.5L17 14M12.5 7.5V7.51',
+  };
+  const ROLE_ICON = { inbox: 'inbox', flagged: 'star', important: 'important', sent: 'sent', drafts: 'drafts', all: 'all', junk: 'junk', trash: 'trash' };
+  const CATS = [['primary', 'Principale'], ['promotions', 'Promotions'], ['social', 'Réseaux sociaux'], ['updates', 'Notifications'], ['', 'Tout']];
+  const GENERIC = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|gmx|proton|protonmail|pm|orange|wanadoo|free|sfr|neuf|laposte|bbox|numericable|club-internet|aliceadsl|yopmail|mail|zoho)\.[a-z.]+$/i;
+
+  // ---------- Clients : adresse exacte, sinon domaine (hors messageries grand public) ----------
+  let IDX = null, IDX_KEY = '';
+  function index() {
+    const D = ctx.D();
+    const key = `${D.clients.length}:${(D.contacts || []).length}:${D.clients.map((c) => c.email + c.website).join()}:${(D.contacts || []).map((c) => c.email).join()}`;
+    if (IDX && key === IDX_KEY) return IDX;
+    const emails = new Map(), domains = new Map();
+    const dom = (e) => (e.split('@')[1] || '').toLowerCase();
+    const addEmail = (e, id) => {
+      e = String(e || '').trim().toLowerCase();
+      if (!e.includes('@')) return;
+      if (!emails.has(e)) emails.set(e, id);
+      const d = dom(e);
+      if (d && !GENERIC.test(d) && d !== dom(me()) && !domains.has(d)) domains.set(d, id);
+    };
+    D.clients.forEach((c) => {
+      addEmail(c.email, c.id);
+      const host = /^https?:\/\/([^/]+)/i.exec(c.website || '')?.[1]?.toLowerCase().replace(/^www\./, '');
+      if (host && !GENERIC.test(host) && !domains.has(host)) domains.set(host, c.id);
+    });
+    (D.contacts || []).forEach((x) => addEmail(x.email, x.client_id));
+    IDX = { emails, domains }; IDX_KEY = key;
+    return IDX;
+  }
+  function clientOf(addrs) {
+    const { emails, domains } = index();
+    const list = addrs.filter((a) => a && a.email && a.email.toLowerCase() !== me());
+    for (const a of list) { const id = emails.get(a.email.toLowerCase()); if (id) return ctx.clientById(id); }
+    for (const a of list) { const id = domains.get((a.email.split('@')[1] || '').toLowerCase()); if (id) return ctx.clientById(id); }
+    return null;
+  }
+  const people = (m) => [m.from, ...(m.to || []), ...(m.cc || [])];
+  function clientAddresses(c) {
+    const set = new Set();
+    if (c.email) set.add(c.email.toLowerCase());
+    (ctx.D().contacts || []).filter((x) => x.client_id === c.id && x.email).forEach((x) => set.add(x.email.toLowerCase()));
+    const doms = new Set([...set].map((e) => e.split('@')[1]).filter((d) => d && !GENERIC.test(d)));
+    const host = /^https?:\/\/([^/]+)/i.exec(c.website || '')?.[1]?.toLowerCase().replace(/^www\./, '');
+    if (host && !GENERIC.test(host)) doms.add(host);
+    // Une adresse dont le domaine est déjà couvert est inutile dans la recherche.
+    return [...doms, ...[...set].filter((e) => !doms.has(e.split('@')[1]))];
+  }
+  const mailClients = () => ctx.D().clients.filter((c) => clientAddresses(c).length).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+
+  // ---------- Formats ----------
+  const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  function when(iso, long = false) {
+    if (!iso) return '';
+    const d = new Date(iso), now = new Date();
+    const hm = `${d.getHours()} h ${String(d.getMinutes()).padStart(2, '0')}`;
+    const sameDay = d.toDateString() === now.toDateString();
+    if (long) return `${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })} à ${hm}`;
+    if (sameDay) return hm;
+    if (d.getFullYear() === now.getFullYear()) return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  }
+  const who = (a) => (a ? (a.email.toLowerCase() === me() ? 'moi' : a.name || a.email) : '');
+  const full = (a) => (a.name ? `${a.name} <${a.email}>` : a.email);
+  const size = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1).replace('.', ',')} Mo` : `${Math.max(1, Math.round(b / 1e3))} Ko`);
+  const viewUrl = (q) => `api/mailview.php?${new URLSearchParams(q)}`;
+  const folderById = (id) => (M.folders || []).find((f) => f.id === id);
+  const folderRole = (id) => folderById(id)?.role || '';
+  const roleId = (r) => (M.folders || []).find((f) => f.role === r)?.id;
+  const labelName = (raw) => {
+    const f = (M.folders || []).find((x) => x.id === raw || x.path === raw);
+    return f ? f.name : raw.replace(/^\\+/, '');
+  };
+  const SYS_LABELS = /^\\(Inbox|Important|Sent|Starred|Draft|Drafts|Spam|Trash|All)$/i;
+  function initials(a) {
+    const n = (a?.name || a?.email || '?').replace(/["']/g, '').trim();
+    const w = n.split(/[\s.@_-]+/).filter(Boolean);
+    return ((w[0]?.[0] || '?') + (w[1]?.[0] || '')).toUpperCase();
+  }
+  const personAvatar = (a, c) => (c ? ctx.avatar(c) : `<span class="avatar dark">${esc(initials(a))}</span>`);
+
+  // ---------- Données ----------
+  const guardLoad = (fn) => async (...a) => { try { await fn(...a); } catch (e) { M.error = e.message; M.loading = false; paint(); } };
+  const loadFolders = guardLoad(async () => {
+    const r = await ctx.api('mail_folders', {});
+    M.folders = r.folders; M.gmail = r.gmail;
+    if (!folderById(M.folder)) M.folder = 'INBOX';
+    paintFolders();
+  });
+  function listQuery() {
+    let q = M.q;
+    const c = M.clientFilter ? ctx.clientById(M.clientFilter) : null;
+    if (c) {
+      const addr = clientAddresses(c);
+      const cq = M.gmail ? `{${addr.flatMap((a) => [`from:${a}`, `to:${a}`, `cc:${a}`]).join(' ')}}` : addr[0] || c.name;
+      q = `${cq} ${q}`.trim();
+    }
+    return q;
+  }
+  async function loadList(keepPage = false, silent = false) {
+    const seq = ++M.seq;
+    if (!keepPage) M.page = 0;
+    if (!silent) { M.loading = true; M.error = ''; paintList(); }
+    try {
+      const folder = M.clientFilter && M.gmail ? roleId('all') || M.folder : M.folder;
+      const r = await ctx.api('mail_list', { folder, page: M.page, q: listQuery(), cat: folderRole(folder) === 'inbox' && M.gmail && !M.q && !M.clientFilter ? M.cat : '' });
+      if (seq !== M.seq) return;
+      M.listFolder = folder;
+      M.list = M.page && keepPage ? [...(M.list || []), ...r.messages] : r.messages;
+      M.total = r.total; M.more = r.more; M.loading = false;
+      const known = new Set(M.list.map((m) => m.uid));
+      M.checked.forEach((u) => { if (!known.has(u)) M.checked.delete(u); });
+    } catch (e) {
+      if (seq !== M.seq) return;
+      M.loading = false; M.error = e.message;
+    }
+    paintList();
+  }
+  async function openThread(uid, folder = M.listFolder || M.folder) {
+    const seq = ++M.tseq;
+    M.open = { folder, uid }; M.thread = null; M.threadLoading = true; M.expanded = new Set();
+    paintList(); paintReader();
+    try {
+      const r = await ctx.api('mail_thread', { folder, uid, role: folderRole(folder) });
+      if (seq !== M.tseq) return;
+      M.thread = r;
+      const msgs = r.messages;
+      const last = msgs[msgs.length - 1];
+      if (last) M.expanded.add(last.uid);
+      // Marqués lus côté serveur : on met la liste à jour sans la recharger.
+      const row = (M.list || []).find((m) => m.uid === uid);
+      if (row && !row.seen) { row.seen = true; if (M.unread) { M.unread = Math.max(0, M.unread - 1); badge(); } }
+      (M.list || []).filter((m) => row && row.thread && m.thread === row.thread).forEach((m) => { m.seen = true; });
+    } catch (e) {
+      if (seq !== M.tseq) return;
+      M.thread = { error: e.message, messages: [] };
+    }
+    M.threadLoading = false;
+    paintList(); paintReader();
+  }
+  M.tseq = 0;
+  async function pollUnread() {
+    if (!conf().configured || document.hidden) return;
+    try {
+      const r = await ctx.api('mail_unread', {});
+      const changed = M.unread !== null && r.unread !== M.unread;
+      M.unread = r.unread; badge();
+      if (changed && ctx.route() === 'mail' && !M.q && !M.clientFilter && M.page === 0 && folderRole(M.folder) === 'inbox') loadList(false, true);
+    } catch { /* hors ligne : on réessaiera */ }
+  }
+  setInterval(pollUnread, 180000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollUnread(); });
+
+  function badge() {
+    const a = document.querySelector('.nav-item[href="#/mail"]');
+    if (!a) return;
+    let b = a.querySelector('.nav-count');
+    if (!M.unread) { b?.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'nav-count'; a.append(b); }
+    b.textContent = M.unread > 99 ? '99+' : String(M.unread);
+  }
+
+  // ---------- Rendu ----------
+  function folderItem(f) {
+    const on = !M.clientFilter && f.id === M.folder;
+    const count = f.role === 'inbox' && M.gmail && M.unread != null ? M.unread : f.unseen;
+    return `<button class="mf ${on ? 'on' : ''}" data-act="mail-folder" data-id="${esc(f.id)}" data-css="--d:${Math.min(f.depth || 0, 4)}" title="${esc(f.path)}">
+      ${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${count && !['sent', 'drafts', 'trash', 'all'].includes(f.role) ? `<b>${count}</b>` : ''}</button>`;
+  }
+  function viewFolders() {
+    if (!M.folders) return M.error && !M.list ? '' : '<p class="caption mf-wait">Chargement…</p>';
+    const sys = M.folders.filter((f) => f.role), labels = M.folders.filter((f) => !f.role);
+    const clients = mailClients();
+    return `${sys.map(folderItem).join('')}
+      ${labels.length ? `<p class="overline mf-h">Libellés</p>${labels.map(folderItem).join('')}` : ''}
+      ${clients.length ? `<p class="overline mf-h">Clients</p>${clients.map((c) => `<button class="mf mf-client ${M.clientFilter === c.id ? 'on' : ''}" data-act="mail-client" data-id="${c.id}" title="Échanges avec ${esc(c.name)}">${ctx.avatar(c, 'xs')}<span>${esc(c.name)}</span></button>`).join('')}` : ''}`;
+  }
+
+  // Conversations : sur Gmail, un seul rang par fil dans la page affichée.
+  function grouped() {
+    const out = [], seen = new Map();
+    for (const m of M.list || []) {
+      if (M.gmail && m.thread && seen.has(m.thread)) {
+        const g = seen.get(m.thread);
+        g.count++; g.uids.push(m.uid); if (!m.seen) g.seen = false;
+        if (!g.names.includes(who(m.from))) g.names.push(who(m.from));
+        continue;
+      }
+      const g = { ...m, count: 1, uids: [m.uid], names: [who(m.from)] };
+      out.push(g);
+      if (m.thread) seen.set(m.thread, g);
+    }
+    return out;
+  }
+  function row(g) {
+    const sentBox = ['sent', 'drafts'].includes(folderRole(M.listFolder || M.folder));
+    const c = clientOf(people(g));
+    const isOpen = M.open && M.open.uid === g.uid && M.open.folder === (M.listFolder || M.folder);
+    const checked = g.uids.every((u) => M.checked.has(u));
+    const labels = (g.labels || []).filter((l) => !SYS_LABELS.test(l) && l !== M.folder).slice(0, 2);
+    const fromLine = sentBox ? `À : ${esc((g.to || []).map(who).join(', ') || '(aucun destinataire)')}` : esc(g.names.slice(0, 3).join(', '));
+    return `<div class="mrow ${g.seen ? '' : 'unread'} ${isOpen ? 'is-open' : ''} ${checked ? 'is-checked' : ''}" data-uid="${g.uid}">
+      <button class="check" role="checkbox" aria-checked="${checked}" aria-label="Sélectionner" data-act="mail-check" data-id="${g.uid}">${ctx.icon('check')}</button>
+      <button class="mrow-main" data-act="mail-open" data-id="${g.uid}">
+        ${personAvatar(sentBox ? g.to?.[0] : g.from, c)}
+        <span class="mrow-body">
+          <span class="mrow-top"><span class="mrow-from">${fromLine}${g.count > 1 ? ` <em>${g.count}</em>` : ''}</span><span class="mrow-date">${g.attach ? ic(I.clip) : ''}${esc(when(g.date))}</span></span>
+          <span class="mrow-subj">${esc(g.subject || '(sans objet)')}</span>
+          ${g.snippet ? `<span class="mrow-snip">${esc(g.snippet)}</span>` : ''}
+          ${c || labels.length ? `<span class="mrow-tags">${c ? `<span class="badge info">${esc(c.name)}</span>` : ''}${labels.map((l) => `<span class="badge">${esc(labelName(l))}</span>`).join('')}</span>` : ''}
+        </span>
+      </button>
+      <button class="mstar ${g.flagged ? 'on' : ''}" data-act="mail-star" data-id="${g.uid}" aria-pressed="${g.flagged}" aria-label="${g.flagged ? 'Retirer le suivi' : 'Suivre'}" title="${g.flagged ? 'Suivi' : 'Suivre'}">${ic(I.star)}</button>
+    </div>`;
+  }
+  function listHead() {
+    const f = folderById(M.folder);
+    const c = M.clientFilter ? ctx.clientById(M.clientFilter) : null;
+    const title = c ? `Échanges avec ${c.name}` : M.q ? `Recherche` : f?.name || M.folder;
+    const nSel = M.checked.size;
+    const bulk = nSel ? `<div class="mbulk"><span class="label-s">${nSel} sélectionné${nSel > 1 ? 's' : ''}</span>
+        ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
+        <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button>
+        <button class="btn ghost small" data-act="mail-uncheck">Annuler</button></div>` : '';
+    const showCats = f?.role === 'inbox' && M.gmail && !M.q && !M.clientFilter;
+    // Écrans étroits : la colonne des dossiers devient une liste déroulante.
+    const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
+      ${mailClients().map((x) => `<option value="c:${x.id}" ${M.clientFilter === x.id ? 'selected' : ''}>Client · ${esc(x.name)}</option>`).join('')}</select>` : '';
+    return `<div class="mlist-head">${pick}<div class="mlist-title"><h2 class="h-s">${esc(title)}</h2>
+        <span class="caption">${M.loading ? 'Chargement…' : `${M.total} message${M.total > 1 ? 's' : ''}${M.q ? ` pour « ${esc(M.q)} »` : ''}`}</span>
+        ${M.q || c ? `<button class="aside" data-act="mail-clear">Effacer</button>` : ''}
+        <button class="icon-btn" data-act="mail-refresh" aria-label="Actualiser" title="Actualiser">${ctx.icon('refresh')}</button></div>
+      ${showCats ? `<div class="seg mcats" role="tablist">${CATS.map(([k, l]) => `<button role="tab" aria-selected="${M.cat === k}" data-act="mail-cat" data-id="${k}">${l}</button>`).join('')}</div>` : ''}
+      ${bulk}</div>`;
+  }
+  function viewList() {
+    if (M.error && !M.list) return `${listHead()}<div class="mlist-scroll">${errorBox(M.error)}</div>`;
+    const rows = grouped();
+    return `${listHead()}<div class="mlist-scroll">${rows.map(row).join('') || (M.loading || !M.list ? '<p class="empty">Chargement…</p>' : ctx.empty(M.q || M.clientFilter ? 'Aucun message trouvé.' : 'Aucun message ici.'))}
+      ${M.more && !M.loading ? '<button class="kadd more" data-act="mail-more">Messages plus anciens</button>' : ''}</div>`;
+  }
+  function errorBox(msg) {
+    return `<div class="merr"><p class="label-m">Lecture de la boîte impossible</p><p class="caption">${esc(msg)}</p>
+      <div class="acts-row"><button class="btn secondary small" data-act="mail-retry">Réessayer</button><a class="btn ghost small" href="#/configuration" data-act="mail-goconf">Configuration</a></div></div>`;
+  }
+  const tool = (i, label, act, id = '') => `<button class="icon-btn" data-act="${act}" data-id="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}">${ic(I[i])}</button>`;
+  function addrLine(label, list) {
+    return list && list.length ? `<span>${label} ${list.map((a) => `<span title="${esc(a.email)}">${esc(who(a))}</span>`).join(', ')}</span>` : '';
+  }
+  function message(m, i, all) {
+    const multi = all.length > 1;
+    const open = !multi || M.expanded.has(m.uid);
+    const f = M.thread.folder;
+    const atts = m.attachments.map((a) => {
+      const viewable = /^(image\/(png|jpeg|gif|webp)|application\/pdf)$/.test(a.type);
+      return `<span class="matt">${ic(a.type.startsWith('image/') ? I.img : I.clip)}<a href="${esc(viewUrl({ f, u: m.uid, part: a.part, dl: viewable ? '' : 1 }))}" ${viewable ? 'target="_blank" rel="noopener"' : 'download'} title="${viewable ? 'Ouvrir' : 'Télécharger'} ${esc(a.name)}">${esc(a.name)}</a><span class="caption">${size(a.size)}</span>
+        <a class="icon-btn" href="${esc(viewUrl({ f, u: m.uid, part: a.part, dl: 1 }))}" download aria-label="Télécharger ${esc(a.name)}" title="Télécharger">${ctx.icon('download')}</a></span>`;
+    }).join('');
+    const src = viewUrl({ f, u: m.uid, img: trust().includes(m.from.email.toLowerCase()) ? 1 : 0 });
+    const nAtt = m.attachments.length;
+    return `<article class="mmsg ${open ? '' : 'closed'}" data-uid="${m.uid}">
+      <header class="mmsg-head"><button class="mmsg-fold" data-act="mail-fold" data-id="${m.uid}" aria-expanded="${open}" ${multi ? '' : 'disabled'}>${personAvatar(m.from, clientOf([m.from]))}
+        <span class="stack"><span class="label-m">${esc(m.from.name || m.from.email)} <span class="caption mmsg-addr">${m.from.name ? '&lt;' + esc(m.from.email) + '&gt;' : ''}</span></span>
+          <span class="caption mmsg-to">${addrLine('À', m.to)}${addrLine('Cc', m.cc)}</span>
+          <span class="caption mmsg-sum">${nAtt ? `${nAtt} pièce${nAtt > 1 ? 's' : ''} jointe${nAtt > 1 ? 's' : ''}` : ''}</span></span></button>
+        <span class="caption mmsg-date">${esc(when(m.date, true))}</span>
+        <span class="mmsg-tools">${tool('reply', 'Répondre', 'mail-reply', m.uid)}${tool('forward', 'Transférer', 'mail-forward', m.uid)}</span></header>
+      <div class="mmsg-content">
+      ${m.hasBody ? `<div class="mmsg-frame"><iframe title="Message de ${esc(who(m.from))}" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" ${open ? 'src' : 'data-src'}="${esc(src)}" data-uid="${m.uid}"></iframe></div>
+        <div class="mmsg-bar"><button class="mq" data-act="mail-quote" data-id="${m.uid}" hidden title="Afficher le message cité" aria-label="Afficher le message cité">${ic(I.more)}</button>
+          <span class="mimg" hidden>${ic(I.img)}<span class="caption">Images masquées.</span><button class="aside" data-act="mail-images" data-id="${m.uid}">Afficher</button><button class="aside" data-act="mail-trust" data-id="${m.uid}">Toujours pour ${esc(m.from.email)}</button></span></div>` : ''}
+      ${atts ? `<div class="matts">${atts}</div>` : ''}
+      ${m.unsubscribe && i === all.length - 1 ? `<p class="caption munsub"><a href="${esc(m.unsubscribe)}" target="_blank" rel="noopener noreferrer">Se désabonner</a></p>` : ''}
+      </div>
+    </article>`;
+  }
+  function viewReader() {
+    if (!M.open) {
+      return `<div class="mread-empty">${ic(I.inbox)}<p class="h-s">Aucun message ouvert</p><p class="caption">Choisis un message dans la liste, ou écris-en un nouveau.</p>
+        <button class="btn secondary small" data-act="mail-compose">${ctx.icon('plus')}Nouveau message</button></div>`;
+    }
+    if (M.threadLoading || !M.thread) return '<p class="empty">Ouverture du message…</p>';
+    if (M.thread.error) return `<div class="mread-tools">${tool('back', 'Retour à la liste', 'mail-close')}</div>${errorBox(M.thread.error)}`;
+    const msgs = M.thread.messages;
+    if (!msgs.length) return `<div class="mread-tools">${tool('back', 'Retour à la liste', 'mail-close')}</div>${ctx.empty('Message introuvable (déplacé ou supprimé).')}`;
+    const last = msgs[msgs.length - 1];
+    const c = clientOf(msgs.flatMap(people));
+    const role = folderRole(M.open.folder);
+    const labels = (M.thread.labels || []).filter((l) => !SYS_LABELS.test(l));
+    const inInbox = (M.thread.labels || []).includes('\\Inbox') || (!M.gmail && role === 'inbox');
+    const starred = msgs.some((m) => m.flagged);
+    const userLabels = (M.folders || []).filter((f) => !f.role);
+    return `<div class="mread-tools">${tool('back', 'Retour à la liste', 'mail-close')}
+        ${role === 'trash' || role === 'junk' ? tool('inbox', 'Remettre dans la boîte de réception', 'mail-act', 'inbox') + tool('trash', 'Supprimer définitivement', 'mail-act', 'delete')
+          : `${inInbox || role === 'inbox' ? tool('archive', 'Archiver (e)', 'mail-act', 'archive') : tool('inbox', 'Remettre dans la boîte de réception', 'mail-act', 'inbox')}${tool('junk', 'Signaler comme spam', 'mail-act', 'spam')}${tool('trash', 'Supprimer (#)', 'mail-act', 'trash')}`}
+        ${tool('unread', 'Marquer comme non lu', 'mail-act', 'unread')}
+        <button class="icon-btn mstar ${starred ? 'on' : ''}" data-act="mail-act" data-id="${starred ? 'unstar' : 'star'}" aria-pressed="${starred}" title="${starred ? 'Retirer le suivi' : 'Suivre'}" aria-label="${starred ? 'Retirer le suivi' : 'Suivre'}">${ic(I.star)}</button>
+        ${userLabels.length ? `<select class="input mlabel" data-mail-label aria-label="Ajouter un libellé"><option value="">Libellé…</option>${userLabels.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('')}</select>` : ''}
+        <span class="spacer"></span>
+        <button class="btn secondary small" data-act="mail-task">${ic(I.task)}Créer une tâche</button></div>
+      <div class="mread-scroll">
+        <div class="mread-head"><h2 class="h-m">${esc(last.subject || msgs[0].subject || '(sans objet)')}</h2>
+          <div class="mread-chips">${c ? `<a class="mchip" href="#/clients" data-act="mail-goclient" data-id="${c.id}" title="Ouvrir la fiche client">${ctx.avatar(c, 'xs')}<span>${esc(c.name)}</span></a><button class="aside" data-act="mail-client" data-id="${c.id}">Tous les échanges</button>`
+            : `<button class="mchip ghost" data-act="mail-link">${ic(I.link)}<span>Relier à un client</span></button>`}
+            ${labels.map((l) => `<span class="badge">${esc(labelName(l))}<button class="mx" data-act="mail-unlabel" data-id="${esc(l)}" aria-label="Retirer le libellé ${esc(labelName(l))}">×</button></span>`).join('')}</div></div>
+        ${msgs.map(message).join('')}
+        <div class="mread-reply"><button class="btn secondary small" data-act="mail-reply" data-id="${last.uid}">${ic(I.reply)}Répondre</button>
+          ${(last.to || []).length + (last.cc || []).length > 1 ? `<button class="btn secondary small" data-act="mail-replyall" data-id="${last.uid}">${ic(I.replyAll)}Répondre à tous</button>` : ''}
+          <button class="btn secondary small" data-act="mail-forward" data-id="${last.uid}">${ic(I.forward)}Transférer</button></div>
+      </div>`;
+  }
+
+  function view() {
+    hashParams();
+    const c = conf();
+    if (!c.configured) {
+      return ctx.topbar('Mail', 'Boîte Gmail de Cété Studio') + `<section class="card msetup"><div class="mread-empty">${ic(I.inbox)}<p class="h-m">Connecte ta boîte Gmail</p>
+        <p class="caption">Un mot de passe d'application Google suffit (lecture en IMAP, envoi en SMTP). Les mails restent dans Gmail.</p>
+        <a class="btn" href="#/configuration" data-act="mail-goconf">Configurer la messagerie</a></div></section>`;
+    }
+    if (!M.folders && !M.loadingFolders) { M.loadingFolders = true; loadFolders().finally(() => { M.loadingFolders = false; }); }
+    if (!M.list && !M.loading && !M.error) loadList();
+    const acts = `<form class="msearch" data-mail-search role="search"><span class="msearch-ic">${ctx.icon('search')}</span><input class="input" name="q" value="${esc(M.q)}" placeholder="${M.gmail ? 'Rechercher (syntaxe Gmail : from:, has:attachment…)' : 'Rechercher dans les mails'}" aria-label="Rechercher dans les mails"></form>
+      <button class="btn" data-act="mail-compose">${ctx.icon('plus')}Nouveau message</button>`;
+    return `${ctx.topbar('Mail', c.email, acts)}
+      <div class="mail ${M.open ? 'reading' : ''}">
+        <nav class="card mfolders" aria-label="Dossiers">${viewFolders()}</nav>
+        <section class="card mlist" aria-label="Messages">${viewList()}</section>
+        <section class="card mread" aria-label="Lecture">${viewReader()}</section>
+      </div>`;
+  }
+
+  // Mises à jour partielles : la page n'est pas redessinée en entier (les cadres des messages ne se rechargent pas).
+  const onPage = () => ctx.route() === 'mail' && document.querySelector('.mail');
+  function paintPart(sel, html) {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    el.innerHTML = html;
+    ctx.applyDynamicStyles(el);
+    return el;
+  }
+  function paintFolders() { if (onPage()) paintPart('.mfolders', viewFolders()); }
+  function paintList() {
+    if (!onPage()) return;
+    const sc = document.querySelector('.mlist-scroll')?.scrollTop || 0;
+    paintPart('.mlist', viewList());
+    const s = document.querySelector('.mlist-scroll'); if (s) s.scrollTop = sc;
+    document.querySelector('.mail')?.classList.toggle('reading', !!M.open);
+  }
+  function paintReader() {
+    if (!onPage()) return;
+    const el = paintPart('.mread', viewReader());
+    document.querySelector('.mail')?.classList.toggle('reading', !!M.open);
+    if (el) wireFrames(el);
+  }
+  function paint() { if (onPage()) { paintFolders(); paintList(); paintReader(); } }
+
+  // Cadres des messages : hauteur au contenu, liens mailto vers la rédaction, citations repliées, images bloquées.
+  function wireFrames(root) {
+    root.querySelectorAll('iframe[data-uid]').forEach((fr) => {
+      fr.addEventListener('load', () => {
+        let doc;
+        try { doc = fr.contentDocument; } catch { return; }
+        if (!doc) return;
+        const fit = () => { fr.style.height = Math.max(60, doc.documentElement.scrollHeight) + 'px'; };
+        fit();
+        doc.querySelectorAll('img').forEach((im) => im.addEventListener('load', fit));
+        try { new ResizeObserver(fit).observe(doc.body); } catch { setTimeout(fit, 600); }
+        const art = fr.closest('.mmsg');
+        const hasQuote = doc.querySelector('.gmail_quote, .gmail_extra, blockquote[type=cite], .q, #divRplyFwdMsg, .yahoo_quoted');
+        const q = art.querySelector('.mq'); if (q) q.hidden = !hasQuote;
+        const blocked = doc.querySelectorAll('img[data-blocked]').length;
+        const bi = art.querySelector('.mimg'); if (bi) bi.hidden = !blocked;
+        doc.addEventListener('click', (e) => {
+          const a = e.target.closest('a[href^="mailto:"]');
+          if (!a) return;
+          e.preventDefault();
+          const u = new URL(a.getAttribute('href'));
+          compose({ to: decodeURIComponent(u.pathname), subject: u.searchParams.get('subject') || '' });
+        });
+      });
+    });
+  }
+  function trust() { try { return JSON.parse(localStorage.getItem('cete.mail.trust') || '[]'); } catch { return []; } }
+
+  function hashParams() {
+    const m = /\?(.*)$/.exec(location.hash);
+    if (!m) return;
+    const p = new URLSearchParams(m[1]);
+    history.replaceState(null, '', '#/mail');
+    if (p.get('client')) { M.clientFilter = Number(p.get('client')); M.q = ''; M.list = null; M.open = null; }
+    if (p.get('to')) setTimeout(() => compose({ to: p.get('to') }), 0);
+  }
+
+  // ---------- Rédaction ----------
+  function addressBook() {
+    const D = ctx.D(), seen = new Map();
+    const add = (name, email) => { if (email && !seen.has(email.toLowerCase())) seen.set(email.toLowerCase(), name ? `${name} <${email}>` : email); };
+    D.clients.forEach((c) => add(c.contact || c.name, c.email));
+    (D.contacts || []).forEach((x) => add(x.name, x.email));
+    (M.list || []).forEach((m) => [m.from, ...(m.to || [])].forEach((a) => a && a.email.toLowerCase() !== me() && add(a.name, a.email)));
+    return [...seen.values()];
+  }
+  const sig = () => (conf().signature ? `\n\n-- \n${conf().signature}` : '');
+  const reSubject = (s, p) => (p === 're' ? (/^re\s*:/i.test(s || '') ? s : `Re: ${s || ''}`) : (/^(tr|fwd?)\s*:/i.test(s || '') ? s : `Tr: ${s || ''}`));
+  function quoteBlock(m, text) {
+    const head = `Le ${new Date(m.date).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}, ${full(m.from)} a écrit :`;
+    return `\n\n${head}\n${text.split('\n').map((l) => '> ' + l).join('\n')}`;
+  }
+  function fwdBlock(m, text) {
+    return `\n\n---------- Message transféré ----------\nDe : ${full(m.from)}\nDate : ${when(m.date, true)}\nObjet : ${m.subject}\nÀ : ${(m.to || []).map(full).join(', ')}${(m.cc || []).length ? `\nCc : ${m.cc.map(full).join(', ')}` : ''}\n\n${text}`;
+  }
+  function startReply(uid, mode) {
+    const m = M.thread.messages.find((x) => x.uid === Number(uid));
+    if (!m) return;
+    const src = { folder: M.thread.folder, uid: m.uid };
+    if (mode === 'forward') {
+      compose({ subject: reSubject(m.subject, 'tr'), forward: { ...src, attachments: m.attachments }, quoteOf: m, mode });
+      return;
+    }
+    const mine = m.from.email.toLowerCase() === me();
+    const primary = mine ? (m.to || []) : (m.replyTo?.length ? m.replyTo : [m.from]);
+    let cc = [];
+    if (mode === 'all') {
+      const skip = new Set([me(), ...primary.map((a) => a.email.toLowerCase())]);
+      cc = [...(mine ? [] : m.to || []), ...(m.cc || [])].filter((a) => { const k = a.email.toLowerCase(); if (skip.has(k)) return false; skip.add(k); return true; });
+    }
+    compose({ to: primary.map(full).join(', '), cc: cc.map(full).join(', '), subject: reSubject(m.subject, 're'), reply: src, quoteOf: m, mode });
+  }
+  let draftOpen = false;
+  function compose(o = {}) {
+    if (draftOpen && !confirm('Un message est en cours de rédaction. Le remplacer ?')) return;
+    draftOpen = true;
+    const root = document.getElementById('modal-root');
+    const book = addressBook();
+    const fwdAtt = o.forward?.attachments || [];
+    const title = o.mode === 'forward' ? 'Transférer' : o.reply ? (o.mode === 'all' ? 'Répondre à tous' : 'Répondre') : 'Nouveau message';
+    root.innerHTML = `<div class="modal-back"><form class="card modal mcompose" role="dialog" aria-modal="true" aria-label="${esc(title)}" novalidate>
+      <div class="card-head"><h2 class="h-m">${esc(title)}</h2><span class="caption">De : ${esc(conf().name ? `${conf().name} <${conf().email}>` : conf().email)}</span></div>
+      <datalist id="mail-book">${book.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
+      <label class="mfield"><span>À</span><input class="input" name="to" list="mail-book" value="${esc(o.to || '')}" autocomplete="off">
+        <button type="button" class="aside" data-ccbcc ${o.cc ? 'hidden' : ''}>Cc / Cci</button></label>
+      <label class="mfield" ${o.cc ? '' : 'hidden'} data-cc><span>Cc</span><input class="input" name="cc" list="mail-book" value="${esc(o.cc || '')}" autocomplete="off"></label>
+      <label class="mfield" hidden data-cc><span>Cci</span><input class="input" name="bcc" list="mail-book" autocomplete="off"></label>
+      <label class="mfield"><span>Objet</span><input class="input" name="subject" value="${esc(o.subject || '')}"></label>
+      <textarea class="input mbody" name="body" rows="14" aria-label="Message"></textarea>
+      ${fwdAtt.length ? `<div class="matts">${fwdAtt.map((a) => `<label class="matt"><input type="checkbox" name="fwd" value="${esc(a.part)}" checked>${ic(I.clip)}<span>${esc(a.name)}</span><span class="caption">${size(a.size)}</span></label>`).join('')}</div>` : ''}
+      <div class="mfiles"><label class="btn ghost small">${ic(I.clip)}Joindre des fichiers<input type="file" name="files" multiple hidden></label><span class="caption" data-files></span></div>
+      <p class="error" role="alert"></p>
+      <div class="acts"><span class="caption left">⌘ ↵ pour envoyer</span><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" type="submit">${ic(I.sent)}Envoyer</button></div>
+    </form></div>`;
+    const form = root.querySelector('form'), body = form.querySelector('textarea');
+    body.value = (o.body || '') + sig();
+    let dirty = false;
+    form.addEventListener('input', () => { dirty = true; });
+    const close = (force) => { if (!force && dirty && !confirm('Abandonner ce message ?')) return; root.innerHTML = ''; draftOpen = false; };
+    root.querySelector('[data-close]').onclick = () => close(false);
+    root.querySelector('.modal-back').addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back') && !dirty) close(true); });
+    form.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') close(false);
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); form.requestSubmit(); }
+    });
+    form.querySelector('[data-ccbcc]').onclick = (e) => { form.querySelectorAll('[data-cc]').forEach((x) => { x.hidden = false; }); e.target.hidden = true; form.querySelector('[name=cc]').focus(); };
+    const filesIn = form.querySelector('input[type=file]');
+    filesIn.addEventListener('change', () => {
+      const fs = [...filesIn.files];
+      form.querySelector('[data-files]').textContent = fs.length ? fs.map((f) => `${f.name} (${size(f.size)})`).join(', ') : '';
+    });
+    if (o.quoteOf) {
+      body.value += '\n\n…';
+      ctx.api('mail_text', { folder: (o.reply || o.forward).folder, uid: o.quoteOf.uid }).then((r) => {
+        const text = r.text.trim();
+        const block = o.mode === 'forward' ? fwdBlock(o.quoteOf, text) : quoteBlock(o.quoteOf, text);
+        body.value = body.value.replace(/\n\n…$/, block);
+        body.setSelectionRange(0, 0);
+      }, () => { body.value = body.value.replace(/\n\n…$/, ''); });
+    }
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(form));
+      const btn = form.querySelector('[type=submit]');
+      const err = form.querySelector('.error');
+      if (!v.to.trim() && !v.cc?.trim() && !v.bcc?.trim()) { err.textContent = 'Ajoute au moins un destinataire.'; return; }
+      if (!v.subject.trim() && !confirm('Envoyer ce message sans objet ?')) return;
+      const payload = { to: v.to, cc: v.cc || '', bcc: v.bcc || '', subject: v.subject, body: body.value.replace(/\n\n…$/, ''), reply: o.reply || null,
+        forward: o.forward ? { folder: o.forward.folder, uid: o.forward.uid, parts: [...form.querySelectorAll('[name=fwd]:checked')].map((x) => x.value) } : null };
+      const files = [...filesIn.files];
+      if (files.reduce((s, f) => s + f.size, 0) > 24e6) { err.textContent = 'Pièces jointes trop lourdes : 25 Mo au total.'; return; }
+      btn.disabled = true; btn.lastChild.textContent = 'Envoi…'; err.textContent = '';
+      try {
+        if (files.length) {
+          const fd = new FormData();
+          fd.append('data', JSON.stringify(payload));
+          files.forEach((f) => fd.append('files[]', f));
+          await ctx.apiUpload('mail_send', fd);
+        } else await ctx.api('mail_send', payload);
+        close(true);
+        ctx.toast('Message envoyé.');
+        if (o.reply && M.open) setTimeout(() => { if (M.open) openThread(M.open.uid, M.open.folder); }, 2500);
+        if (folderRole(M.folder) === 'sent') setTimeout(() => loadList(false, true), 2500);
+      } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.lastChild.textContent = 'Envoyer'; }
+    };
+    (o.to ? (o.subject ? body : form.querySelector('[name=subject]')) : form.querySelector('[name=to]')).focus();
+    if (o.to && o.subject) body.setSelectionRange(0, 0);
+  }
+
+  // ---------- Actions ----------
+  const listUids = (uid) => { const g = grouped().find((x) => x.uid === Number(uid)); return g ? g.uids : [Number(uid)]; };
+  async function act(op, folder, uids, extra = {}) {
+    await ctx.api('mail_action', { folder, uids, op, ...extra });
+  }
+  const LEAVES = { archive: 'Conversation archivée.', trash: 'Conversation placée dans la corbeille.', spam: 'Conversation signalée comme spam.', inbox: 'Conversation remise dans la boîte de réception.', delete: 'Conversation supprimée définitivement.' };
+  async function threadAct(op) {
+    const t = M.thread, open = M.open;
+    if (!t || !open) return;
+    if (op === 'delete' && !confirm('Supprimer définitivement cette conversation ? Elle ne pourra pas être récupérée.')) return;
+    const uids = t.messages.map((m) => m.uid);
+    await act(op, t.folder, op === 'unread' ? [uids[uids.length - 1]] : uids);
+    if (op === 'star' || op === 'unstar') {
+      const on = op === 'star';
+      t.messages.forEach((m) => { m.flagged = on; });
+      const r = (M.list || []).find((m) => m.uid === open.uid); if (r) r.flagged = on;
+      const b = document.querySelector('.mread-tools .mstar');
+      if (b) { b.classList.toggle('on', on); b.dataset.id = on ? 'unstar' : 'star'; b.setAttribute('aria-pressed', String(on)); b.title = b.ariaLabel = on ? 'Retirer le suivi' : 'Suivre'; }
+      paintList();
+      return;
+    }
+    if (op === 'unread') { const r = (M.list || []).find((m) => m.uid === open.uid); if (r) r.seen = false; M.open = null; M.thread = null; pollUnread(); paint(); return; }
+    // La conversation quitte le dossier affiché : on passe à la suivante.
+    const rows = grouped();
+    const i = rows.findIndex((g) => g.uid === open.uid);
+    const role = folderRole(t.folder === open.folder ? open.folder : M.listFolder || M.folder);
+    const leaving = ['trash', 'spam', 'delete'].includes(op) || (op === 'archive' && role === 'inbox') || (op === 'inbox' && ['trash', 'junk'].includes(role));
+    if (leaving && i >= 0) M.list = M.list.filter((m) => !rows[i].uids.includes(m.uid) && !(rows[i].thread && m.thread === rows[i].thread));
+    const next = leaving ? grouped()[i] : null;
+    ctx.toast(LEAVES[op]);
+    if (next) openThread(next.uid); else { M.open = null; M.thread = null; paint(); }
+    pollUnread();
+  }
+  function taskFromMail() {
+    const msgs = M.thread?.messages || [];
+    const last = msgs[msgs.length - 1];
+    if (!last) return;
+    const D = ctx.D();
+    if (!D.clients.length) { ctx.toast('Crée d\'abord un client : chaque tâche est reliée à un client.', true); return; }
+    const c = clientOf(msgs.flatMap(people));
+    ctx.modal({ title: 'Créer une tâche depuis ce mail', submit: 'Créer la tâche',
+      values: { title: last.subject || '', client_id: c?.id || '', col: 'todo', notes: `Mail de ${full(last.from)}, ${when(last.date, true)}.\nObjet : ${last.subject}` },
+      fields: [{ name: 'title', label: 'Titre', required: true, wide: true }, { name: 'client_id', label: 'Client (obligatoire)', type: 'select', options: D.clients.map((x) => [x.id, x.name]), placeholder: 'Choisir un client', required: true, wide: true },
+        { name: 'col', label: 'Colonne', type: 'select', options: [['todo', 'À faire'], ['doing', 'En cours'], ['review', 'En validation']] }, { name: 'due_date', label: 'Échéance', type: 'date' },
+        { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
+      note: c ? `Client reconnu d'après les adresses du mail : ${c.name}.` : 'Aucun client reconnu dans les adresses : choisis-le dans la liste.',
+      onSubmit: async (v) => {
+        await ctx.api('save', { entity: 'tasks', row: { ...v, tag: v.col === 'doing' ? 'En cours' : 'Normale', position: D.tasks.length + 1 } });
+        await ctx.refresh();
+        ctx.toast('Tâche créée dans Projets.');
+      } });
+  }
+  function linkModal() {
+    const msgs = M.thread?.messages || [];
+    const addrs = [];
+    msgs.flatMap(people).forEach((a) => { if (a && a.email.toLowerCase() !== me() && !addrs.some((x) => x.email === a.email)) addrs.push(a); });
+    if (!addrs.length) return;
+    const D = ctx.D();
+    if (!D.clients.length) { ctx.toast('Aucun client dans la base.', true); return; }
+    ctx.modal({ title: 'Relier à un client', submit: 'Relier',
+      values: { email: addrs[0].email },
+      fields: [{ name: 'email', label: 'Adresse', type: 'select', options: addrs.map((a) => [a.email, full(a)]), wide: true, required: true },
+        { name: 'client_id', label: 'Client', type: 'select', options: D.clients.map((x) => [x.id, x.name]), placeholder: 'Choisir un client', required: true, wide: true },
+        { name: 'role', label: 'Rôle (facultatif)', wide: true, placeholder: 'Direction, chef de projet…' }],
+      note: 'L\'adresse est ajoutée aux contacts du client : ses prochains mails, et ceux de son domaine, seront reliés automatiquement.',
+      onSubmit: async (v) => {
+        const a = addrs.find((x) => x.email === v.email);
+        await ctx.api('save', { entity: 'contacts', row: { client_id: v.client_id, name: a?.name || '', email: v.email, role: v.role || '' } });
+        await ctx.refresh();
+        paint();
+        ctx.toast('Adresse reliée au client.');
+      } });
+  }
+
+  const actions = {
+    'mail-goconf': () => {},
+    'mail-folder': (id) => { M.folder = id; M.clientFilter = 0; M.q = ''; M.list = null; M.checked.clear(); M.open = null; M.thread = null; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; paintFolders(); paintReader(); loadList(); },
+    'mail-client': (id) => { M.clientFilter = Number(id); M.q = ''; M.list = null; M.checked.clear(); paintFolders(); loadList(); },
+    'mail-cat': (id) => { M.cat = id; M.list = null; M.checked.clear(); loadList(); },
+    'mail-clear': () => { M.q = ''; M.clientFilter = 0; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; M.list = null; paintFolders(); loadList(); },
+    'mail-refresh': () => { loadList(); loadFolders(); pollUnread(); },
+    'mail-retry': () => { M.error = ''; M.list = null; if (!M.folders) loadFolders(); loadList(); if (M.open) openThread(M.open.uid, M.open.folder); },
+    'mail-more': () => { M.page++; loadList(true); },
+    'mail-open': (id) => openThread(Number(id)),
+    'mail-close': () => { M.open = null; M.thread = null; paintList(); paintReader(); },
+    'mail-check': (id) => { const u = listUids(id); const all = u.every((x) => M.checked.has(x)); u.forEach((x) => (all ? M.checked.delete(x) : M.checked.add(x))); paintList(); },
+    'mail-uncheck': () => { M.checked.clear(); paintList(); },
+    'mail-bulk': async (op) => {
+      const uids = [...M.checked];
+      await act(op, M.listFolder || M.folder, uids);
+      M.checked.clear();
+      if (op === 'read' || op === 'unread') { (M.list || []).forEach((m) => { if (uids.includes(m.uid)) m.seen = op === 'read'; }); paintList(); }
+      else { M.list = (M.list || []).filter((m) => !uids.includes(m.uid)); if (M.open && uids.includes(M.open.uid)) { M.open = null; M.thread = null; paintReader(); } paintList(); ctx.toast(`${uids.length} message${uids.length > 1 ? 's' : ''} : ${{ archive: 'archivés', trash: 'dans la corbeille' }[op] || 'mis à jour'}.`); }
+      pollUnread();
+    },
+    'mail-star': async (id) => {
+      const r = (M.list || []).find((m) => m.uid === Number(id));
+      if (!r) return;
+      r.flagged = !r.flagged; paintList();
+      try { await act(r.flagged ? 'star' : 'unstar', M.listFolder || M.folder, [r.uid]); } catch (e) { r.flagged = !r.flagged; paintList(); throw e; }
+    },
+    'mail-act': (op) => threadAct(op),
+    'mail-unlabel': async (label) => { await act('unlabel', M.thread.folder, M.thread.messages.map((m) => m.uid), { label }); M.thread.labels = M.thread.labels.filter((l) => l !== label); paintReader(); if (M.folder === label) { M.list = (M.list || []).filter((m) => m.uid !== M.open.uid); paintList(); } },
+    'mail-fold': (id, el) => {
+      const art = el.closest('.mmsg');
+      const open = art.classList.toggle('closed') === false;
+      el.setAttribute('aria-expanded', String(open));
+      if (open) { M.expanded.add(Number(id)); const fr = art.querySelector('iframe[data-src]'); if (fr) { fr.src = fr.dataset.src; fr.removeAttribute('data-src'); } }
+      else M.expanded.delete(Number(id));
+    },
+    'mail-quote': (id) => {
+      const fr = document.querySelector(`iframe[data-uid="${id}"]`);
+      const body = fr?.contentDocument?.body;
+      if (body) { body.classList.toggle('hideq'); fr.style.height = Math.max(60, fr.contentDocument.documentElement.scrollHeight) + 'px'; }
+    },
+    'mail-images': (id) => { const fr = document.querySelector(`iframe[data-uid="${id}"]`); if (fr) fr.src = fr.src.replace(/([?&])img=0/, '$1img=1'); },
+    'mail-trust': (id) => {
+      const m = M.thread?.messages.find((x) => x.uid === Number(id));
+      if (!m) return;
+      try { const t = trust(); t.push(m.from.email.toLowerCase()); localStorage.setItem('cete.mail.trust', JSON.stringify([...new Set(t)].slice(-500))); } catch { /* stockage indisponible */ }
+      actions['mail-images'](id);
+      ctx.toast(`Images toujours affichées pour ${m.from.email}.`);
+    },
+    'mail-compose': () => compose(),
+    'mail-reply': (id) => startReply(id, 'one'),
+    'mail-replyall': (id) => startReply(id, 'all'),
+    'mail-forward': (id) => startReply(id, 'forward'),
+    'mail-task': () => taskFromMail(),
+    'mail-link': () => linkModal(),
+    'mail-goclient': (id) => { ctx.S.clientId = Number(id); },
+    // Configuration
+    'mail-config': () => configModal(),
+    'mail-test': async (id, el) => {
+      el.disabled = true; el.textContent = 'Test en cours…';
+      try {
+        const r = await ctx.api('mail_test', {});
+        const ok = r.imap === 'ok' && r.smtp === 'ok';
+        ctx.toast(ok ? `Connexion réussie : lecture et envoi OK (${r.inbox?.total ?? 0} messages en boîte de réception).` : `Lecture : ${r.imap === 'ok' ? 'OK' : r.imap} — Envoi : ${r.smtp === 'ok' ? 'OK' : r.smtp}`, !ok);
+      } finally { el.disabled = false; el.textContent = 'Tester la connexion'; }
+    },
+    'mail-disconnect': async (id, el) => {
+      if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.textContent = 'Confirmer la déconnexion'; return; }
+      const r = await ctx.api('mail_disconnect', {});
+      ctx.S.data.mail = r.mail; reset(); ctx.render(); ctx.toast('Messagerie déconnectée. Pense à révoquer le mot de passe d\'application dans ton compte Google.');
+    },
+  };
+
+  // Recherche, libellé (formulaires de la page)
+  document.addEventListener('submit', (e) => {
+    const f = e.target.closest('[data-mail-search]');
+    if (!f) return;
+    e.preventDefault(); e.stopPropagation();
+    M.q = f.q.value.trim(); M.list = null; M.checked.clear();
+    loadList();
+  }, true);
+  document.addEventListener('change', (e) => {
+    const s = e.target.closest('[data-mail-folder]');
+    if (!s) return;
+    const [k, v] = [s.value.slice(0, 1), s.value.slice(2)];
+    if (k === 'c') actions['mail-client'](v); else actions['mail-folder'](v);
+  });
+  document.addEventListener('change', ctx_guard(async (e) => {
+    const s = e.target.closest('[data-mail-label]');
+    if (!s || !s.value || !M.thread) return;
+    const label = s.value;
+    await act('label', M.thread.folder, M.thread.messages.map((m) => m.uid), { label });
+    if (!M.thread.labels.includes(label)) M.thread.labels.push(label);
+    paintReader();
+    ctx.toast(`Libellé « ${labelName(label)} » ajouté.`);
+  }));
+  function ctx_guard(fn) { return (...a) => ctx.guard(fn)(...a); }
+
+  // Raccourcis clavier (comme Gmail) : c nouveau, r répondre, a répondre à tous, f transférer, e archiver, # supprimer, j/k suivant/précédent, / rechercher.
+  document.addEventListener('keydown', (e) => {
+    if (ctx.route() !== 'mail' || !conf().configured || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('#modal-root .modal-back')) return;
+    const last = M.thread?.messages?.[M.thread.messages.length - 1];
+    const go = (d) => { const rows = grouped(); const i = rows.findIndex((g) => M.open && g.uid === M.open.uid); const n = rows[i < 0 ? 0 : i + d]; if (n) { openThread(n.uid); document.querySelector(`.mrow[data-uid="${n.uid}"]`)?.scrollIntoView({ block: 'nearest' }); } };
+    const k = e.key;
+    const run = { c: () => compose(), '/': () => document.querySelector('[data-mail-search] input')?.focus(), j: () => go(1), k: () => go(-1),
+      r: () => last && startReply(last.uid, 'one'), a: () => last && startReply(last.uid, 'all'), f: () => last && startReply(last.uid, 'forward'),
+      e: () => M.thread && threadAct(folderRole(M.open.folder) === 'inbox' || (M.thread.labels || []).includes('\\Inbox') ? 'archive' : 'inbox'), '#': () => M.thread && threadAct('trash'),
+      u: () => actions['mail-close'](), Escape: () => M.open && actions['mail-close']() }[k];
+    if (!run) return;
+    e.preventDefault();
+    ctx.guard(run)();
+  });
+
+  // ---------- Configuration ----------
+  function configSection() {
+    const c = conf();
+    const body = c.configured
+      ? `<div class="list-row"><span class="avatar dark">${ic(I.inbox)}</span><span class="stack"><span class="label-m">${esc(c.email)}</span><span class="caption">${esc(c.name || 'Nom d\'expéditeur non renseigné')} · lecture IMAP, envoi SMTP</span></span></div>
+        ${c.signature ? `<p class="caption msig">${esc(c.signature)}</p>` : ''}
+        <div class="acts-row"><button class="btn secondary small" type="button" data-act="mail-test">Tester la connexion</button><button class="btn ghost small" type="button" data-act="mail-config">Modifier</button><button class="btn danger small" type="button" data-act="mail-disconnect">Déconnecter</button></div>`
+      : `<ol class="msteps caption"><li>Active la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">validation en deux étapes</a> du compte Google.</li>
+          <li>Crée un <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">mot de passe d'application</a> (nom : « Dashboard Cété »). Google affiche 16 lettres.</li>
+          <li>Colle-le ici : il est vérifié auprès de Gmail puis chiffré sur le serveur.</li></ol>
+        <button class="btn" type="button" data-act="mail-config">Connecter la boîte Gmail</button>`;
+    return `<section class="card" id="messagerie"><div class="card-head"><h2 class="h-s">Messagerie (Gmail)</h2><span class="aside">${c.configured ? 'Connectée' : 'À configurer'}</span></div>${body}</section>`;
+  }
+  function configModal() {
+    const c = conf();
+    ctx.modal({ title: 'Messagerie Gmail', submit: c.configured ? 'Enregistrer' : 'Connecter',
+      values: { email: c.email || ctx.D().settings?.company?.email || '', name: c.name || 'Cété Studio', signature: c.signature || '' },
+      fields: [{ name: 'email', label: 'Adresse Gmail', type: 'email', required: true, wide: true },
+        { name: 'password', label: c.configured ? 'Mot de passe d\'application (laisser vide pour garder l\'actuel)' : 'Mot de passe d\'application (16 lettres)', type: 'password', wide: true, required: !c.configured },
+        { name: 'name', label: 'Nom d\'expéditeur', wide: true, placeholder: 'Cété Studio' },
+        { name: 'signature', label: 'Signature (ajoutée sous chaque nouveau message)', type: 'textarea', wide: true, placeholder: 'Charles Tremblais\nCété Studio — cete.studio' }],
+      note: 'Le mot de passe est vérifié auprès de Gmail avant d\'être enregistré, puis chiffré. Il ne sera plus affiché.',
+      onSubmit: async (v) => { const r = await ctx.api('mail_settings', v); ctx.S.data.mail = r.mail; reset(); ctx.render(); ctx.toast('Messagerie connectée.'); } });
+  }
+
+  function reset() { Object.assign(M, { folders: null, list: null, open: null, thread: null, error: '', q: '', clientFilter: 0, page: 0, unread: null, polled: false }); M.checked.clear(); IDX = null; }
+
+  function after(root) { wireFrames(root); }
+  // Appelé à chaque rendu de l'application : pastille des non-lus dans la barre latérale, sur toutes les pages.
+  function tick() {
+    if (conf().configured && M.unread === null && !M.polled) { M.polled = true; pollUnread(); }
+    badge();
+  }
+
+  return { init: (c) => { ctx = c; }, view, after, tick, actions, configSection, compose };
+})();

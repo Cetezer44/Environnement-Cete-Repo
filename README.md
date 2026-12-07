@@ -1,6 +1,6 @@
 # Environnement Cete
 
-Outil de gestion interne de Cété Studio : chiffre d'affaires, comptabilité, base clients, kanban projets et configuration.
+Outil de gestion interne de Cété Studio : chiffre d'affaires, comptabilité, base clients, kanban projets, agenda, messagerie et configuration.
 Interface issue des maquettes Figma « Environement Cete » (Be Vietnam Pro, interface sombre, effet verre).
 
 Le dépôt ne contient que le code. Aucune donnée (clients, factures, chiffres) ni aucun identifiant n'y figure : tout est dans la base MySQL de l'hébergement.
@@ -86,3 +86,18 @@ Page « CMS » : contenu de la page d'accueil de cete.studio, en ligne sur le si
 - **Slider** : projets (nom, prestations séparées par des virgules, année, lien du site client, image de fond), ordre par glisser-déposer (le slider défile dans cet ordre, en boucle), interrupteur visible / masqué, aperçu à droite. Les images sont réduites à 2400 px dans le navigateur et rangées dans `media/site/` (publiques, ignorées par Git). À la création de la table, les 4 projets de la maquette sont repris depuis `assets/cete-home/img/`.
 - **Contact & réseaux** : titre, e-mail et téléphone de la modale contact, mention du pied de page, liens des réseaux (8 au plus, dans l'ordre affiché).
 - **Flux public** : `api/public.php` (GET, lecture seule, sans session) renvoie les projets visibles, le contact et les réseaux. CORS limité à `https://cete.studio` et `https://www.cete.studio`, cache 60 s. Si le flux ne répond pas, la home garde son contenu de secours.
+
+## Mail (Gmail en IMAP / SMTP)
+
+Page « Mail » : la boîte Gmail de Cété Studio, lue en direct (rien n'est copié en base).
+
+- **Connexion** : Configuration › Messagerie. Validation en deux étapes activée sur le compte Google, puis un [mot de passe d'application](https://myaccount.google.com/apppasswords) (16 lettres). Il est vérifié auprès de Gmail avant d'être enregistré, puis chiffré par le coffre. « Tester la connexion » vérifie la lecture (imap.gmail.com:993) et l'envoi (smtp.gmail.com:465, repli 587 STARTTLS) sans rien envoyer.
+- **Lecture** : dossiers et libellés Gmail (non-lus), onglets Principale / Promotions / Réseaux sociaux / Notifications, recherche avec la syntaxe Gmail (`from:`, `has:attachment`…), conversations complètes (messages envoyés compris), 50 messages par page. Ouvrir une conversation la marque comme lue.
+- **Actions** : archiver, corbeille, spam, remettre en boîte de réception, suppression définitive (depuis la corbeille), lu / non lu, suivi (étoile), libellés ; sélection multiple dans la liste.
+- **Envoi** : nouveau message, répondre, répondre à tous, transférer (pièces jointes d'origine comprises), pièces jointes (25 Mo au total), nom d'expéditeur et signature. Gmail range lui-même la copie dans « Envoyés ». Les réponses restent dans le fil (`In-Reply-To`, `References`).
+- **Clients** : un mail est relié au client dont l'adresse (fiche ou contacts) ou le domaine (adresses du client, site internet, hors messageries grand public) apparaît dans l'expéditeur ou les destinataires. « Relier à un client » ajoute l'adresse aux contacts du client. Colonne « Clients » : tous les échanges avec un client. Depuis un mail : « Créer une tâche » (kanban, client prérempli). Fiche client : « Voir les mails » ; l'icône e-mail des contacts ouvre la rédaction dans l'outil.
+- **Affichage sûr** : `api/mailview.php` sert le corps du message nettoyé (ni script, ni formulaire) dans un cadre isolé, avec sa propre politique de sécurité (exception dans `.htaccess`). Images distantes masquées par défaut (pixels de suivi), puis relayées par le serveur sur demande ou toujours pour un expéditeur choisi. Les pièces jointes HTML ou SVG sont toujours téléchargées, jamais affichées.
+- **Raccourcis** : `c` nouveau message, `r` répondre, `a` répondre à tous, `f` transférer, `e` archiver, `#` corbeille, `j` / `k` conversation suivante / précédente, `/` recherche, `Échap` fermer. ⌘↵ envoie.
+- Client IMAP et SMTP en PHP pur (sockets TLS) : aucune extension `imap` n'est nécessaire sur l'hébergement. Si l'hébergement bloquait les ports sortants 993 ou 465/587, le test de connexion l'indique.
+
+Tests locaux (serveur IMAP et SMTP de test en clair) : `CETE_MAIL_DEV=127.0.0.1:1143:1025 CETE_SQLITE=/tmp/cete.sqlite php -S 127.0.0.1:8765`.

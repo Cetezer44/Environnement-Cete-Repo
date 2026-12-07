@@ -6,6 +6,7 @@ require __DIR__ . '/google.php';
 require __DIR__ . '/documents.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/site.php';
+require __DIR__ . '/mail.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('[cete] ' . $e->getMessage());
@@ -33,9 +34,9 @@ if ($route === 'status') {
 
 if ($method !== 'POST' && !in_array($route, ['data', 'doc_file'], true)) fail(405, 'Méthode non autorisée.');
 // Les écritures n'acceptent que du JSON envoyé par l'application elle-même.
-// Seules exceptions : l'envoi d'un document de l'espace personnel ou d'une image de proposition (multipart), toujours protégé par le jeton X-CSRF.
+// Seules exceptions : l'envoi d'un document de l'espace personnel, d'une image ou d'un mail avec pièces jointes (multipart), toujours protégé par le jeton X-CSRF.
 $ctype = (string)($_SERVER['CONTENT_TYPE'] ?? '');
-$upload = in_array($route, ['doc_upload', 'prop_upload', 'site_upload'], true) && str_starts_with($ctype, 'multipart/form-data');
+$upload = in_array($route, ['doc_upload', 'prop_upload', 'site_upload', 'mail_send'], true) && str_starts_with($ctype, 'multipart/form-data');
 if ($method === 'POST' && !$upload && !str_starts_with($ctype, 'application/json')) fail(415, 'Format non accepté.');
 
 if ($route === 'setup') {
@@ -130,17 +131,18 @@ if ($route === 'data') {
     }
     unset($rows, $r);
     $data['settings'] = [];
-    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
+    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google', 'mail'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
     $data['google'] = g_public(); // sans secret ni jeton
     $data += docs_public($pdo); // espace personnel : jamais les numéros
     $data += props_public($pdo); // propositions : jamais les mots de passe
     $data += site_public($pdo); // CMS du site cete.studio
+    $data['mail'] = mail_public(); // messagerie : jamais le mot de passe
     $data['settings']['proposals'] = ($data['settings']['proposals'] ?? []) + props_defaults();
     out($data);
 }
 
 $uid = require_auth(true);
-$in = $upload ? [] : body();
+$in = $upload ? (json_decode((string)($_POST['data'] ?? ''), true) ?: []) : body();
 
 try {
 switch ($route) {
@@ -269,6 +271,42 @@ switch ($route) {
 
     case 'site_settings':
         out(site_settings_save($in));
+
+    case 'mail_settings':
+        out(['mail' => mail_save_settings($in)]);
+
+    case 'mail_disconnect':
+        out(['mail' => mail_disconnect()]);
+
+    case 'mail_test':
+        mail_release();
+        out(mail_test());
+
+    case 'mail_folders':
+        mail_release();
+        out(['folders' => mail_folders(), 'gmail' => mail_imap()->gmail]);
+
+    case 'mail_list':
+        out(mail_list($in));
+
+    case 'mail_unread':
+        out(mail_unread());
+
+    case 'mail_thread':
+        out(mail_thread($in));
+
+    case 'mail_text':
+        out(mail_text($in));
+
+    case 'mail_action':
+        out(mail_action($in));
+
+    case 'mail_send': // JSON, ou multipart (champ « data » + fichiers « files[] ») avec pièces jointes
+        $files = [];
+        if ($upload && isset($_FILES['files']['name']) && is_array($_FILES['files']['name'])) {
+            foreach ($_FILES['files']['name'] as $i => $n) $files[] = ['name' => $n, 'tmp_name' => $_FILES['files']['tmp_name'][$i], 'error' => $_FILES['files']['error'][$i]];
+        }
+        out(mail_send($in, $files));
 
     case 'event_save':
         out(g_event_save($in));
