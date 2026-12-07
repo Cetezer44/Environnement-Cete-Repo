@@ -1,8 +1,8 @@
 <?php
 // Environnement Cete — affichage d'un message dans un cadre isolé (iframe de la page Mail), pièces jointes et images.
 // GET seulement, session requise. Le corps HTML est nettoyé (aucun script, aucun formulaire), servi avec sa propre
-// politique de sécurité (sandbox sans script) ; les images distantes sont bloquées par défaut puis, à la demande,
-// relayées par le serveur (l'expéditeur ne voit ni l'adresse IP ni l'ouverture du message). Rendu partagé avec api/mail.php (cache chiffré).
+// politique de sécurité (sandbox sans script) ; les images distantes sont relayées par le serveur
+// (l'expéditeur ne voit ni l'adresse IP ni l'appareil). Rendu partagé avec api/mail.php (cache chiffré).
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
 require __DIR__ . '/mail.php';
@@ -37,9 +37,6 @@ function view_send(string $doc, bool $fonts = false): never
     echo $doc;
     exit;
 }
-
-
-
 
 /** Relais d'une image distante : http(s) public uniquement (pas d'adresse interne), 8 Mo au plus, images seulement. */
 function view_proxy(string $url): never
@@ -80,7 +77,7 @@ function view_proxy(string $url): never
 }
 
 /** Pièce jointe (téléchargement) ou image intégrée (cid). */
-function view_part(ImapClient $im, string $box, int $uid, array $parts, array $p, bool $download): never
+function view_part(ImapClient $im, int $uid, array $p, bool $download): never
 {
     $data = mail_decode(mail_part_raw($im, $uid, $p['part']), $p['enc'], null);
     $type = preg_match('#^[a-z0-9.+-]+/[a-z0-9.+-]+$#', $p['type']) ? $p['type'] : 'application/octet-stream';
@@ -133,7 +130,7 @@ if (($_GET['part'] ?? '') !== '' || ($_GET['cid'] ?? '') !== '') {
     $cid = trim((string)($_GET['cid'] ?? ''), '<> ');
     foreach ($parts as $p) {
         if (($want !== '' && $p['part'] === $want) || ($cid !== '' && $p['cid'] === $cid && str_starts_with($p['type'], 'image/'))) {
-            view_part($im, $box, $uid, $parts, $p, !empty($_GET['dl']));
+            view_part($im, $uid, $p, !empty($_GET['dl']));
         }
     }
     view_fail(404, 'Pièce jointe introuvable.');

@@ -32,3 +32,23 @@ RewriteRule ^(config(\.sample)?\.php|README\.md|docs/.*|private/.*|api/lib\.php|
 </IfModule>
 
 AddType application/manifest+json .webmanifest
+
+# Rapidité : réponses texte compressées (pages, scripts, styles, JSON de l'API, mails affichés)
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/plain application/javascript text/javascript application/json application/manifest+json image/svg+xml
+</IfModule>
+
+# Cache navigateur : fichiers versionnés (?v=…) gardés un an, la page d'accueil toujours revalidée (nouvelle version prise tout de suite)
+<IfModule mod_headers.c>
+  <FilesMatch "\.(css|js|png|jpe?g|svg|webp|woff2?)$">
+    <If "%{QUERY_STRING} =~ /(^|&)v=/">
+      Header set Cache-Control "public, max-age=31536000, immutable"
+    </If>
+    <Else>
+      Header set Cache-Control "public, max-age=86400"
+    </Else>
+  </FilesMatch>
+  <FilesMatch "^(index\.html|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

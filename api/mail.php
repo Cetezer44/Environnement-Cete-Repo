@@ -88,15 +88,65 @@ function mail_release(): void
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
 }
 
+/**
+ * Connexion IMAP de la requête. Ouvrir une session Gmail (TLS + LOGIN) coûte 0,6 à 0,8 s : la connexion est donc gardée
+ * ouverte dans le processus PHP (socket persistante) et reprise par la requête suivante. Pour rester loin de la limite
+ * de Gmail (15 connexions simultanées par compte), seuls MAIL_POOL processus gardent une connexion ; les autres se connectent
+ * à chaque fois, comme avant. Une connexion reprise est vérifiée (STATUS) avant usage ; morte, elle est rouverte.
+ */
+const MAIL_POOL = 4;
+const MAIL_POOL_IDLE = 1500; // au-delà, Gmail a pu fermer la connexion : la place est libérée
+
 function mail_imap(): ImapClient
 {
     static $im = null;
     if ($im) return $im;
     $m = mail_settings();
     if (empty($m['email']) || empty($m['password'])) api_error(409, 'La messagerie n\'est pas connectée : Configuration › Messagerie.');
-    $im = new ImapClient(...mail_hosts()['imap']);
-    $im->login($m['email'], vault_open($m['password']));
+    $t = microtime(true);
+    $key = mail_pool_slot($m);
+    try {
+        $im = new ImapClient(...[...mail_hosts()['imap'], $key]);
+        if (!$im->ready()) $im->login($m['email'], vault_open($m['password']));
+    } catch (RuntimeException $e) {
+        if (!$key || $e->getCode() === 422) throw $e;
+        // Connexion reprise inutilisable (fermée par Gmail entre deux requêtes) : une nouvelle, une seule fois.
+        $im = new ImapClient(...[...mail_hosts()['imap'], $key]);
+        if (!$im->ready()) $im->login($m['email'], vault_open($m['password']));
+    }
+    mail_timing('imap', $t, $im->reused ? 'reprise' : 'nouvelle');
     return $im;
+}
+
+/** Identifiant de socket persistante si ce processus a (ou obtient) une place dans le pool, sinon null. */
+function mail_pool_slot(array $m): ?string
+{
+    if (PHP_SAPI === 'cli' || PHP_SAPI === 'cli-server' || !function_exists('getmypid')) return null;
+    $dir = __DIR__ . '/../private';
+    if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    if (!is_file("$dir/.htaccess")) @file_put_contents("$dir/.htaccess", "Require all denied\n");
+    $fh = @fopen("$dir/mailpool.json", 'c+');
+    if (!$fh) return null;
+    $pid = (string)getmypid();
+    $ok = false;
+    if (flock($fh, LOCK_EX)) {
+        $pool = json_decode((string)stream_get_contents($fh), true) ?: [];
+        $now = time();
+        $pool = array_filter($pool, fn($at) => $now - (int)$at < MAIL_POOL_IDLE);
+        if (isset($pool[$pid]) || count($pool) < MAIL_POOL) { $pool[$pid] = $now; $ok = true; }
+        ftruncate($fh, 0); rewind($fh); fwrite($fh, json_encode($pool));
+        flock($fh, LOCK_UN);
+    }
+    fclose($fh);
+    return $ok ? 'cete-imap-' . substr(hash('sha256', ($m['email'] ?? '') . '|' . ($m['password'] ?? '')), 0, 16) : null;
+}
+
+/** Durées des étapes, renvoyées dans l'en-tête Server-Timing (visibles dans l'onglet Réseau du navigateur). */
+function mail_timing(string $name, float $since, string $desc = ''): void
+{
+    static $all = [];
+    $all[] = $name . ($desc !== '' ? ';desc="' . $desc . '"' : '') . ';dur=' . round((microtime(true) - $since) * 1000);
+    if (!headers_sent()) header('Server-Timing: ' . implode(', ', $all));
 }
 
 /** Test de connexion : IMAP (lecture) puis SMTP (envoi), sans rien envoyer. */
@@ -126,14 +176,47 @@ final class ImapClient
     private bool $writable = false;
     public int $exists = 0;
 
-    public function __construct(string $host, int $port, bool $tls)
+    public bool $reused = false;
+    private bool $authed = false;
+    private string $tp;
+    private bool $busy = false; // commande en cours : une connexion reprise dans cet état serait désynchronisée
+
+    public function __construct(string $host, int $port, bool $tls, ?string $persist = null)
     {
+        $this->tp = chr(65 + random_int(0, 25)) . bin2hex(random_bytes(2)); // étiquettes propres à la requête (connexion reprise)
         $ctx = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'peer_name' => $host, 'SNI_enabled' => true]]);
-        $s = @stream_socket_client(($tls ? 'ssl://' : 'tcp://') . "$host:$port", $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $ctx);
+        $flags = STREAM_CLIENT_CONNECT | ($persist ? STREAM_CLIENT_PERSISTENT : 0);
+        // Le suffixe /<clé> distingue la connexion persistante du compte (le port est lu jusqu'au « / »).
+        $s = @stream_socket_client(($tls ? 'ssl://' : 'tcp://') . "$host:$port" . ($persist ? "/$persist" : ''), $errno, $errstr, 15, $flags, $ctx);
         if (!$s) api_error(502, "Serveur de messagerie injoignable ($host:$port" . ($errstr ? ", $errstr" : '') . '). L\'hébergement bloque peut-être cette connexion.');
         stream_set_timeout($s, 45);
         $this->s = $s;
-        if (!str_starts_with($this->line(), '* OK')) api_error(502, 'Réponse inattendue du serveur de messagerie.');
+        if ($persist) register_shutdown_function(fn() => $this->busy ? $this->drop() : null);
+        if ($persist && ftell($s) > 0) {
+            // Connexion déjà authentifiée, reprise d'une requête précédente : réponses en attente écartées, puis vérification.
+            // STATUS n'est accepté qu'une fois connecté : il vérifie à la fois que la socket vit et que la session est ouverte.
+            $this->reused = true;
+            [$cap, $st] = $this->cmdMany(['CAPABILITY', 'STATUS "INBOX" (UIDNEXT)']) + [[], []];
+            if (!$st) { $this->drop(); api_error(504, 'Connexion à Gmail interrompue.'); }
+            foreach ($cap as $l) if (str_starts_with(strtoupper($l), 'CAPABILITY ')) $this->caps = array_map('strtoupper', preg_split('/\s+/', trim(substr($l, 11))));
+            $this->gmail = in_array('X-GM-EXT-1', $this->caps, true);
+            $this->authed = true;
+            return;
+        }
+        if (!str_starts_with($this->line(), '* OK')) { $this->drop(); api_error(502, 'Réponse inattendue du serveur de messagerie.'); }
+    }
+
+    /** Session déjà ouverte (connexion reprise) : pas de LOGIN à refaire. */
+    public function ready(): bool
+    {
+        return $this->authed;
+    }
+
+    /** Ferme pour de bon (une socket persistante fermée est remplacée à la prochaine ouverture). */
+    public function drop(): void
+    {
+        @stream_socket_shutdown($this->s, STREAM_SHUT_RDWR);
+        @fclose($this->s);
     }
 
     private function line(): string
@@ -180,8 +263,9 @@ final class ImapClient
      */
     public function cmd(string|array $parts, bool $soft = false): array
     {
-        $tag = 'C' . (++$this->n);
+        $tag = $this->tp . (++$this->n);
         $buf = "$tag ";
+        $this->busy = true;
         $untagged = [];
         foreach ((array)$parts as $p) {
             if ($p instanceof ImapLit) {
@@ -203,10 +287,12 @@ final class ImapClient
             if (str_starts_with($r, "$tag ")) {
                 $st = strtoupper(substr($r, strlen($tag) + 1, 2));
                 if ($st !== 'OK') {
+                    $this->busy = false;
                     if ($soft) return [];
                     $msg = trim(preg_replace('/^\S+ (NO|BAD) (\[[^\]]*\] )?/i', '', $r));
                     api_error(502, 'Gmail : ' . ($msg !== '' ? $msg : 'commande refusée.'));
                 }
+                $this->busy = false;
                 return $untagged;
             }
             if ($r[0] === '*') $untagged[] = substr($r, 2);
@@ -215,12 +301,15 @@ final class ImapClient
 
     public function login(string $user, string $pass): void
     {
-        $tag = 'C' . (++$this->n);
+        $tag = $this->tp . (++$this->n);
+        $this->busy = true;
         $this->write("$tag LOGIN " . imap_q($user) . ' ' . imap_q($pass) . "\r\n");
         while (true) {
             $r = $this->response();
             if (!str_starts_with($r, "$tag ")) continue;
+            $this->busy = false;
             if (strtoupper(substr($r, strlen($tag) + 1, 2)) !== 'OK') {
+                $this->drop();
                 api_error(422, 'Gmail a refusé la connexion : vérifie l\'adresse et le mot de passe d\'application (validation en deux étapes activée sur le compte).');
             }
             // Gmail donne ses capacités dans la réponse au LOGIN : pas de commande CAPABILITY à attendre.
@@ -233,6 +322,7 @@ final class ImapClient
             }
         }
         $this->gmail = in_array('X-GM-EXT-1', $this->caps, true);
+        $this->authed = true;
     }
 
     public function logout(): void
@@ -262,7 +352,8 @@ final class ImapClient
         if (!$cmds) return [];
         $tags = [];
         $buf = '';
-        foreach (array_values($cmds) as $i => $c) { $tags[$i] = 'C' . (++$this->n); $buf .= $tags[$i] . ' ' . $c . "\r\n"; }
+        foreach (array_values($cmds) as $i => $c) { $tags[$i] = $this->tp . (++$this->n); $buf .= $tags[$i] . ' ' . $c . "\r\n"; }
+        $this->busy = true;
         $this->write($buf);
         $out = array_fill(0, count($tags), []);
         $i = 0;
@@ -275,6 +366,7 @@ final class ImapClient
             }
             if ($r[0] === '*') $out[$i][] = substr($r, 2);
         }
+        $this->busy = false;
         return $out;
     }
 
@@ -723,7 +815,10 @@ function mail_list(array $in): array
         $more = $start > 0;
         $seq = null;
     }
-    return ['messages' => mail_rows($im, $uids, true, $seq), 'total' => $total, 'page' => $page, 'more' => $more, 'gmail' => $im->gmail];
+    $t = microtime(true);
+    $rows = mail_rows($im, $uids, true, $seq);
+    mail_timing('liste', $t);
+    return ['messages' => $rows, 'total' => $total, 'page' => $page, 'more' => $more, 'gmail' => $im->gmail];
 }
 
 /** Nombre de non-lus de la boîte de réception (pastille de la barre latérale). */
@@ -779,6 +874,7 @@ function mail_thread(array $in): array
     $uid = (int)($in['uid'] ?? 0);
     $role = (string)($in['role'] ?? '');
     $uids = [$uid];
+    $t = microtime(true);
     $all = $im->gmail && !in_array($role, ['trash', 'junk'], true) ? mail_role_box('all') : null;
     if ($all) {
         // Identifiant du fil déjà connu par la liste : on va directement dans « Tous les messages » (deux allers-retours de moins).
@@ -790,6 +886,8 @@ function mail_thread(array $in): array
             if ($found) { $box = $all; $uids = array_slice($found, -40); }
         }
     }
+    mail_timing('fil', $t);
+    $t = microtime(true);
     $im->open($box, true);
     $raw = $im->fetch(implode(',', $uids), MAIL_SUMMARY . ' BODY.PEEK[HEADER.FIELDS (REFERENCES REPLY-TO LIST-UNSUBSCRIBE)]' . ($im->gmail ? ' X-GM-LABELS' : ''));
     $msgs = [];
@@ -826,6 +924,8 @@ function mail_thread(array $in): array
         $p = $bodies[$u] ?? null;
         if ($p && $p['size'] < 400_000 && mail_cache_get($box, $u) === null) $todo[$u] = $p;
     }
+    mail_timing('entetes', $t);
+    $t = microtime(true);
     if ($todo || $store) {
         $res = $im->cmdMany([...array_map(fn($u, $p) => "UID FETCH $u (UID BODY.PEEK[{$p['part']}])", array_keys($todo), $todo), ...$store]);
         $k = 0;
@@ -838,6 +938,7 @@ function mail_thread(array $in): array
             mail_cache_put($box, $u, mail_render($p['type'] === 'text/html' ? 'html' : 'text', $body, $box, $u));
         }
     }
+    mail_timing('corps', $t);
     return ['folder' => $box, 'messages' => $msgs, 'gmail' => $im->gmail, 'labels' => $im->gmail ? mail_labels_union($msgs) : []];
 }
 

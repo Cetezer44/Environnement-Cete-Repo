@@ -7,7 +7,7 @@
 window.CeteMail = (() => {
   let ctx; // { S, api, apiUpload, esc, icon, empty, topbar, render, route, modal, toast, guard, D, reload, refresh, avatar, badge, clientById }
   const M = {
-    folders: null, gmail: false, folder: 'INBOX', cat: '', uidnext: 0, fresh: false, cache: new Map(), tcache: new Map(), prefetching: null, q: '', clientFilter: 0, page: 0,
+    folders: null, gmail: false, folder: 'INBOX', cat: '', uidnext: 0, fresh: false, cache: new Map(), tcache: new Map(), q: '', clientFilter: 0, page: 0,
     list: null, total: 0, more: false, loading: false, error: '', checked: new Set(),
     open: null, thread: null, threadLoading: false, expanded: new Set(), unread: null, seq: 0,
   };
@@ -211,24 +211,34 @@ window.CeteMail = (() => {
     paintList();
   }
   // Conversations : lecture anticipée au survol (sans marquer comme lu), ouverture instantanée ensuite.
+  // Une même conversation n'est jamais demandée deux fois en parallèle : l'ouverture reprend la lecture anticipée en cours.
   const tkey = (folder, uid) => `${folder}|${uid}`;
-  function prefetch(uid) {
+  const TTL = 600000;
+  const inflight = new Map();
+  function fetchThread(folder, uid, peek) {
+    const k = tkey(folder, uid);
+    if (inflight.has(k)) return inflight.get(k);
+    const thread = (M.list || []).find((m) => m.uid === uid)?.thread || '';
+    const p = ctx.api('mail_thread', { folder, uid, role: folderRole(folder), peek, thread })
+      .then((r) => { M.tcache.set(k, { r, at: Date.now() }); if (M.tcache.size > 60) M.tcache.delete(M.tcache.keys().next().value); return r; })
+      .finally(() => { inflight.delete(k); });
+    inflight.set(k, p);
+    return p;
+  }
+  // Survol : prioritaire, une requête en plus de la préparation en arrière-plan au plus.
+  function prefetch(uid, background = false) {
     const folder = M.listFolder || M.folder;
     const k = tkey(folder, uid);
     const c = M.tcache.get(k);
-    if ((c && Date.now() - c.at < 120000) || M.prefetching) return;
-    M.prefetching = k;
-    const thread = (M.list || []).find((m) => m.uid === uid)?.thread || '';
-    return ctx.api('mail_thread', { folder, uid, role: folderRole(folder), peek: true, thread })
-      .then((r) => { M.tcache.set(k, { r, at: Date.now() }); }, () => {})
-      .finally(() => { M.prefetching = null; });
+    if ((c && Date.now() - c.at < TTL) || inflight.has(k) || inflight.size >= (background ? 1 : 2)) return;
+    return fetchThread(folder, uid, true).catch(() => {});
   }
   // Après chaque liste : les premières conversations sont préparées à l'avance, une à la fois.
   async function prefetchTop() {
-    for (const g of grouped().slice(0, 4)) {
+    for (const g of grouped().slice(0, 8)) {
       if (ctx.route() !== 'mail' || document.hidden) return;
-      while (M.prefetching) await new Promise((r) => setTimeout(r, 200));
-      await prefetch(g.uid);
+      while (inflight.size) await new Promise((r) => setTimeout(r, 200));
+      await prefetch(g.uid, true);
     }
   }
   // Survol d'un dossier : sa première page est chargée en mémoire avant le clic.
@@ -246,7 +256,7 @@ window.CeteMail = (() => {
   async function warm() {
     if (warming) return;
     warming = true;
-    const idle = async () => { while (M.loading || M.threadLoading || M.prefetching || M.folderFetch) await new Promise((r) => setTimeout(r, 250)); };
+    const idle = async () => { while (M.loading || M.threadLoading || inflight.size || M.folderFetch) await new Promise((r) => setTimeout(r, 250)); };
     try {
       await prefetchTop();
       const ids = (M.folders || []).filter((f) => ['inbox', 'sent', 'drafts', 'flagged', 'junk'].includes(f.role) || !f.role).map((f) => f.id).slice(0, 10);
@@ -276,7 +286,7 @@ window.CeteMail = (() => {
       if (last) M.expanded.add(last.uid);
       r.messages.filter((m) => !m.seen).forEach((m) => M.expanded.add(m.uid));
     };
-    if (c && Date.now() - c.at < 120000) {
+    if (c && Date.now() - c.at < TTL) {
       show(c.r);
       M.threadLoading = false;
       const unseen = c.r.messages.filter((m) => !m.seen).map((m) => m.uid);
@@ -285,20 +295,24 @@ window.CeteMail = (() => {
       paintList(); paintReader();
       return;
     }
-    M.thread = null; M.threadLoading = true;
+    // Pendant la lecture : en-tête du message tout de suite (objet, expéditeur, aperçu), le corps suit.
+    M.thread = null; M.threadLoading = true; M.pending = row || null;
     paintList(); paintReader();
     try {
-      const r = await ctx.api('mail_thread', { folder, uid, role: folderRole(folder), thread: row?.thread || '' });
+      const wasPeek = inflight.has(tkey(folder, uid));
+      const r = await fetchThread(folder, uid, false);
       if (seq !== M.tseq) return;
       show(r);
+      // Reprise d'une lecture anticipée (« peek ») : le marquage comme lu part à part.
+      const unseen = r.messages.filter((m) => !m.seen).map((m) => m.uid);
+      if (wasPeek && unseen.length) ctx.api('mail_action', { folder: r.folder, uids: unseen, op: 'read' }).catch(() => {});
       r.messages.forEach((m) => { m.seen = true; });
-      M.tcache.set(tkey(folder, uid), { r, at: Date.now() });
       markSeen(uid, row);
     } catch (e) {
       if (seq !== M.tseq) return;
       M.thread = { error: e.message, messages: [] };
     }
-    M.threadLoading = false;
+    M.threadLoading = false; M.pending = null;
     paintList(); paintReader();
   }
   M.tseq = 0;
@@ -337,7 +351,7 @@ window.CeteMail = (() => {
     const b = e.target.closest?.('.mrow-main');
     if (!b) return;
     clearTimeout(hoverT);
-    hoverT = setTimeout(() => prefetch(Number(b.dataset.id)), 150);
+    hoverT = setTimeout(() => prefetch(Number(b.dataset.id)), 80);
   });
   let hoverF = null;
   document.addEventListener('mouseover', (e) => {
@@ -494,12 +508,22 @@ window.CeteMail = (() => {
       </div>
     </article>`;
   }
+  function pendingReader() {
+    const m = M.pending;
+    if (!m) return '<p class="empty">Ouverture du message…</p>';
+    return `<div class="mread-tools">${tool('back', 'Retour à la liste', 'mail-close')}<span class="spacer"></span></div>
+      <div class="mread-scroll" aria-busy="true"><div class="mread-head"><h2 class="h-m">${esc(m.subject || '(sans objet)')}</h2></div>
+        <article class="mmsg mpending"><header class="mmsg-head"><span class="mmsg-fold">${personAvatar(m.from, clientOf([m.from]))}
+          <span class="stack"><span class="label-m">${esc(m.from.name || m.from.email)}</span><span class="caption mmsg-to">${addrLine('À', m.to)}</span></span></span>
+          <span class="caption mmsg-date">${esc(when(m.date, true))}</span></header>
+          <div class="mmsg-content"><p class="mpending-snip">${esc(m.snippet || '')}</p><div class="mpending-bar"></div></div></article></div>`;
+  }
   function viewReader() {
     if (!M.open) {
       return `<div class="mread-empty">${ic(I.inbox)}<p class="h-s">Aucun message ouvert</p><p class="caption">Choisis un message dans la liste, ou écris-en un nouveau.</p>
         <button class="btn secondary small" data-act="mail-compose">${ctx.icon('plus')}Nouveau message</button></div>`;
     }
-    if (M.threadLoading || !M.thread) return '<p class="empty">Ouverture du message…</p>';
+    if (M.threadLoading || !M.thread) return pendingReader();
     if (M.thread.error) return `<div class="mread-tools">${tool('back', 'Retour à la liste', 'mail-close')}</div>${errorBox(M.thread.error)}`;
     const msgs = M.thread.messages;
     if (!msgs.length) return `<div class="mread-tools">${tool('back', 'Retour à la liste', 'mail-close')}</div>${ctx.empty('Message introuvable (déplacé ou supprimé).')}`;
@@ -586,7 +610,7 @@ window.CeteMail = (() => {
   }
   function paint() { if (onPage()) { paintFolders(); paintList(); paintReader(); } }
 
-  // Cadres des messages : hauteur au contenu, liens mailto vers la rédaction, citations repliées, images bloquées.
+  // Cadres des messages : hauteur au contenu, liens mailto vers la rédaction, citations repliées.
   function wireFrames(root) {
     root.querySelectorAll('iframe[data-uid]').forEach((fr) => {
       fr.addEventListener('load', () => {
@@ -600,8 +624,6 @@ window.CeteMail = (() => {
         const art = fr.closest('.mmsg');
         const hasQuote = doc.querySelector('.gmail_quote, .gmail_extra, blockquote[type=cite], .q, #divRplyFwdMsg, .yahoo_quoted');
         const q = art.querySelector('.mq'); if (q) q.hidden = !hasQuote;
-        const blocked = doc.querySelectorAll('img[data-blocked]').length;
-        if (blocked) showImages(fr); // rendus mis en cache avant l'affichage automatique des images
         doc.addEventListener('click', (e) => {
           // Liens web : ouverts depuis la page (nouvel onglet du navigateur), y compris dans l'application installée.
           const w = e.target.closest('a[href^="http://"], a[href^="https://"]');
@@ -615,13 +637,6 @@ window.CeteMail = (() => {
       });
     });
   }
-  // Images distantes : relayées par le serveur, activées dans le cadre sans le recharger.
-  function showImages(fr) {
-    let doc;
-    try { doc = fr.contentDocument; } catch { return; }
-    doc?.querySelectorAll('img[data-blocked]').forEach((im) => { im.src = im.dataset.src; im.removeAttribute('data-blocked'); });
-  }
-  function trust() { try { return JSON.parse(localStorage.getItem('cete.mail.trust') || '[]'); } catch { return []; } }
 
   // ---------- Aperçu de la boîte de réception (Dashboard) ----------
   const inboxKey = () => JSON.stringify({ folder: 'INBOX', page: 0, q: '', cat: M.cat });
