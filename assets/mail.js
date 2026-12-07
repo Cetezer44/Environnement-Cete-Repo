@@ -603,6 +603,9 @@ window.CeteMail = (() => {
         const blocked = doc.querySelectorAll('img[data-blocked]').length;
         if (blocked) showImages(fr); // rendus mis en cache avant l'affichage automatique des images
         doc.addEventListener('click', (e) => {
+          // Liens web : ouverts depuis la page (nouvel onglet du navigateur), y compris dans l'application installée.
+          const w = e.target.closest('a[href^="http://"], a[href^="https://"]');
+          if (w) { e.preventDefault(); window.open(w.href, '_blank', 'noopener,noreferrer'); return; }
           const a = e.target.closest('a[href^="mailto:"]');
           if (!a) return;
           e.preventDefault();

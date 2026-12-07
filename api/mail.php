@@ -1267,7 +1267,7 @@ function mail_cache_file(string $box, int $uid): string
         @mkdir($dir, 0700, true);
         if (!is_file("$root/.htaccess")) @file_put_contents("$root/.htaccess", "Require all denied\n");
     }
-    return $dir . '/' . hash('sha256', (mail_settings()['email'] ?? '') . '|' . $box . '|' . $uid) . '.bin';
+    return $dir . '/' . hash('sha256', 'v2|' . (mail_settings()['email'] ?? '') . '|' . $box . '|' . $uid) . '.bin'; // v2 : liens détectés dans le texte
 }
 
 /** Corps déjà rendu (chiffré sur le disque, 30 minutes). */
@@ -1307,10 +1307,58 @@ function mail_render(string $type, string $body, string $box, int $uid): string
 function mail_doc(string $body, string $styles): string
 {
     $base = 'html{background:#fff;color-scheme:light}body{margin:0;padding:22px 26px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}'
-        . 'img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:#6f5d4e}.txt{white-space:pre-wrap}.err{color:#6f5d4e}'
+        . 'img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:#5b4bd6;cursor:pointer}.txt{white-space:pre-wrap}.err{color:#5b4bd6}'
         . '.q{color:#6b6b6b;border-left:2px solid #ddd;padding-left:12px;margin-top:8px}'
         . '.hideq .gmail_quote,.hideq .gmail_extra,.hideq blockquote[type=cite],.hideq .q,.hideq #divRplyFwdMsg,.hideq #divRplyFwdMsg~*,.hideq .yahoo_quoted,.hideq #appendonsend~*{display:none!important}';
     return '<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank"><style>' . $base . '</style>' . $styles . '</head><body class="hideq">' . $body . '</body></html>';
+}
+
+/** Adresses web (http, https, www.) et e-mails repérés dans un texte : motif commun au texte brut et au HTML. */
+const MAIL_LINK_RE = '~(?<![\w@/.-])((?:https?://|www\.)[^\s<>"\'«»]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})~iu';
+function mail_link_href(string $m): array
+{
+    $tail = '';
+    while ($m !== '' && preg_match('/[.,;:!?)\]}\'"<>]$/', $m)) {
+        // Parenthèse finale gardée si elle ferme une parenthèse ouverte dans l'adresse (ex. Wikipédia).
+        if (str_ends_with($m, ')') && substr_count($m, '(') >= substr_count($m, ')')) break;
+        $tail = substr($m, -1) . $tail; $m = substr($m, 0, -1);
+    }
+    $href = str_contains($m, '@') && !preg_match('#^(https?://|www\.)#i', $m) ? 'mailto:' . $m : (preg_match('#^www\.#i', $m) ? 'https://' . $m : $m);
+    return [$m, $href, $tail];
+}
+/** Texte déjà échappé (htmlspecialchars) → liens cliquables. */
+function mail_linkify_escaped(string $s): string
+{
+    return preg_replace_callback(MAIL_LINK_RE, function ($x) {
+        [$m, $href, $tail] = mail_link_href(html_entity_decode($x[1], ENT_QUOTES, 'UTF-8'));
+        if ($m === '') return $x[1];
+        $e = fn($v) => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+        return '<a href="' . $e($href) . '" target="_blank" rel="noopener noreferrer">' . $e($m) . '</a>' . $e($tail);
+    }, $s);
+}
+/** HTML d'un message : les adresses écrites en clair (hors liens existants) deviennent des liens. */
+function mail_linkify_dom(DOMDocument $doc): void
+{
+    $xp = new DOMXPath($doc);
+    $nodes = iterator_to_array($xp->query('//body//text()[not(ancestor::a) and not(ancestor::style) and not(ancestor::script) and not(ancestor::textarea) and not(ancestor::title)]'));
+    foreach ($nodes as $t) {
+        $text = $t->nodeValue;
+        if (!preg_match(MAIL_LINK_RE, $text) || !preg_match_all(MAIL_LINK_RE, $text, $all, PREG_OFFSET_CAPTURE)) continue;
+        $frag = $doc->createDocumentFragment();
+        $pos = 0;
+        foreach ($all[1] as [$raw, $off]) {
+            [$m, $href, $tail] = mail_link_href($raw);
+            if ($m === '') continue;
+            if ($off > $pos) $frag->appendChild($doc->createTextNode(substr($text, $pos, $off - $pos)));
+            $a = $doc->createElement('a');
+            $a->setAttribute('href', $href); $a->setAttribute('target', '_blank'); $a->setAttribute('rel', 'noopener noreferrer');
+            $a->appendChild($doc->createTextNode($m));
+            $frag->appendChild($a);
+            $pos = $off + strlen($m);
+        }
+        if ($pos < strlen($text)) $frag->appendChild($doc->createTextNode(substr($text, $pos)));
+        $t->parentNode->replaceChild($frag, $t);
+    }
 }
 
 /** Texte brut → HTML : échappé, liens cliquables, citation repliée. */
@@ -1329,7 +1377,7 @@ function mail_view_text(string $t): string
     }
     $fmt = function (string $s): string {
         $s = htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        return preg_replace_callback('#\bhttps?://[^\s<>"\']+#i', fn($m) => '<a href="' . rtrim($m[0], '.,;:)') . '" rel="noopener noreferrer">' . $m[0] . '</a>', $s);
+        return mail_linkify_escaped($s);
     };
     if ($cut === null) return '<div class="txt">' . $fmt($t) . '</div>';
     return '<div class="txt">' . $fmt(rtrim(implode("\n", array_slice($lines, 0, $cut)))) . '</div><div class="txt q">' . $fmt(implode("\n", array_slice($lines, $cut))) . '</div>';
@@ -1385,6 +1433,7 @@ function mail_view_html(string $html, string $box, int $uid): array
             }
         }
     }
+    mail_linkify_dom($doc);
     $styles = '';
     foreach (iterator_to_array($doc->getElementsByTagName('style')) as $st) {
         $styles .= '<style>' . str_ireplace(['@import', '</style'], ['/* */', ''], $st->textContent) . '</style>';
