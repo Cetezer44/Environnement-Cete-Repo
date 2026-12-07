@@ -367,20 +367,21 @@ window.CeteCalendar = (() => {
     const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
     // Plage affichée : 8 h – 20 h, élargie aux événements de la journée.
     const h0 = Math.min(8, ...timed.map(({ e }) => Math.floor(e._s / 60))), h1 = Math.max(20, ...timed.map(({ e }) => Math.ceil(e._e / 60)));
-    const top = (m) => (m / 60 - h0) * TH;
+    // Positions en multiples de --th (hauteur d'une heure), calculée par todayAfter selon la hauteur de la fenêtre.
+    const top = (m) => `calc(var(--th) * ${(m / 60 - h0).toFixed(4)})`;
     const upcoming = timed.map(({ e }) => e).filter((e) => e._e > nowMin).length;
     const create = writable().length ? `<button class="icon-btn" data-act="cal-new" aria-label="Nouvel événement" title="Nouvel événement">${icon('plus')}</button>` : '';
-    const hours = Array.from({ length: h1 - h0 + 1 }, (_, i) => `<span class="dcal-hour" data-css="top:${i * TH}px"><span>${h0 + i} h</span></span>`).join('');
+    const hours = Array.from({ length: h1 - h0 + 1 }, (_, i) => `<span class="dcal-hour" data-css="top:calc(var(--th) * ${i})"><span>${h0 + i} h</span></span>`).join('');
     const blocks = timed.map(({ e, col, n }) => `<button class="cal-ev dcal-ev ${e._e - e._s < 45 ? 'short' : ''} ${e._e <= nowMin ? 'past' : ''}" data-act="cal-event" data-id="${esc(e.id)}"
-        data-css="top:${top(e._s)}px;height:${Math.max(e._e - e._s, 20) / 60 * TH - 2}px;left:calc(${col / n * 100}% + 2px);width:calc(${100 / n}% - 4px);--c:${color(e)}">
+        data-css="top:${top(e._s)};height:calc(var(--th) * ${(Math.max(e._e - e._s, 20) / 60).toFixed(4)} - 2px);left:calc(${col / n * 100}% + 2px);width:calc(${100 / n}% - 4px);--c:${color(e)}">
         <b>${esc(e.title)}</b><span>${e.start.slice(0, 10) === day ? hhmm(e.start) : ''}${e.end.slice(0, 10) === day ? ' – ' + hhmm(e.end) : ''}${e.location ? ' · ' + esc(e.location) : ''}</span></button>`).join('');
     const count = timed.length + all.length;
     return `<div class="dcal-head"><div class="stack"><p class="overline">Aujourd'hui</p><h2 class="h-s">${esc(longDay(day))}</h2>
         <p class="caption">${T.list ? (count ? `${count} événement${count > 1 ? 's' : ''}${upcoming ? ` · ${upcoming} à venir` : ''}` : 'Journée libre') : 'Chargement…'}${T.error ? ' · ' + esc(T.error) : ''}</p></div>
         <span class="cred-tools">${create}<a class="icon-btn" href="#/calendrier" aria-label="Ouvrir le calendrier" title="Ouvrir le calendrier">${icon('arrow-out')}</a></span></div>
       ${all.length ? `<div class="dcal-all">${all.map((e) => chip(e)).join('')}</div>` : ''}
-      <div class="dcal-scroll" tabindex="0" aria-label="Agenda du jour"><div class="dcal-body" data-css="height:${(h1 - h0) * TH + 12}px">${hours}
-        <div class="dcal-col">${blocks}${nowMin / 60 >= h0 && nowMin / 60 <= h1 ? `<i class="cal-now" data-css="top:${top(nowMin)}px"></i>` : ''}</div></div></div>`;
+      <div class="dcal-scroll" tabindex="0" aria-label="Agenda du jour"><div class="dcal-body" data-span="${h1 - h0}" data-css="--th:${TH}px;height:calc(var(--th) * ${h1 - h0} + 12px)">${hours}
+        <div class="dcal-col">${blocks}${nowMin / 60 >= h0 && nowMin / 60 <= h1 ? `<i class="cal-now" data-css="top:${top(nowMin)}"></i>` : ''}</div></div></div>`;
   }
   function todayPanel() {
     const day = ctx.isoToday();
@@ -388,11 +389,20 @@ window.CeteCalendar = (() => {
     return `<aside class="card dcal" id="dash-cal" aria-label="Agenda du jour">${todayBody()}</aside>`;
   }
   // Après rendu : la colonne se cale sur l'heure en cours (une heure avant).
+  // Après rendu : la colonne occupe la hauteur de la fenêtre et les heures s'y répartissent (28 px minimum par heure, sinon défilement calé sur l'heure en cours).
   function todayAfter(root) {
-    const sc = root.querySelector('.dcal-scroll');
-    const now = root.querySelector('.dcal-col .cal-now');
-    if (sc && now) sc.scrollTop = Math.max(0, now.offsetTop - TH);
+    const panel = (root.id === 'dash-cal' ? root : root.querySelector('#dash-cal'));
+    if (!panel) return;
+    panel.style.setProperty('--dcal-top', `${Math.max(24, Math.round(panel.getBoundingClientRect().top + window.scrollY))}px`);
+    const sc = panel.querySelector('.dcal-scroll'), body = panel.querySelector('.dcal-body');
+    if (!sc || !body) return;
+    const th = Math.max(28, (sc.clientHeight - 20) / Number(body.dataset.span || 12));
+    body.style.setProperty('--th', `${th}px`);
+    const now = panel.querySelector('.dcal-col .cal-now');
+    if (now && sc.scrollHeight > sc.clientHeight + 1) sc.scrollTop = Math.max(0, now.offsetTop - th);
   }
+  let resizeT;
+  window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { const p = document.getElementById('dash-cal'); if (p && ctx?.route() === 'dashboard') todayAfter(p); }, 80); });
 
   const longDay = (s) => { const d = d0(s); return `${['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'][d.getDay()]} ${d.getDate()} ${ctx.MONTHS[d.getMonth()]}`; };
 
