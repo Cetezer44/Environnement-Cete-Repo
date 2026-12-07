@@ -229,7 +229,7 @@ function viewDashboard() {
   const taskCard = `<section class="card grow"><div class="card-head"><h2 class="h-s">Tâches en cours</h2><a class="aside" href="#/projets">${open.length} tâche${open.length > 1 ? 's' : ''} · ouvrir le kanban</a></div>${tasks.map(taskRow).join('') || empty('Aucune tâche en cours.')}</section>`;
   return head + `<div class="dash">
     <div class="dash-main">
-      <div class="row">${hero}${side}</div>
+      <div class="row hero-row">${hero}${side}</div>
       <div class="row">${taskCard}${MAIL.preview()}</div>
     </div>
     ${CAL.todayPanel()}

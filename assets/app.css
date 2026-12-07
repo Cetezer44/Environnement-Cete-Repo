@@ -164,6 +164,10 @@ select.input option { background: #14141c; color: var(--text-primary); }
 .bars .m.max i { background: var(--accent); }
 .bars .m.now i { background: var(--accent-line); }
 .kpis-side { width: 300px; flex: none; }
+/* Dashboard : le bloc CA prend exactement la hauteur de la colonne des trois indicateurs (et inversement). */
+.row.hero-row { align-items: stretch; }
+.hero-row .kpis-side > * { flex: 1 1 0; }
+.hero-row .hero .bars { margin-top: auto; }
 
 /* Clients */
 .table-head { display: flex; align-items: center; gap: 16px; padding: 8px 16px; color: var(--text-tertiary); }
