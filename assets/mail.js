@@ -7,7 +7,7 @@
 window.CeteMail = (() => {
   let ctx; // { S, api, apiUpload, esc, icon, empty, topbar, render, route, modal, toast, guard, D, reload, refresh, avatar, badge, clientById }
   const M = {
-    folders: null, gmail: false, folder: 'INBOX', cat: 'primary', q: '', clientFilter: 0, page: 0,
+    folders: null, gmail: false, folder: 'INBOX', cat: '', uidnext: 0, fresh: false, cache: new Map(), tcache: new Map(), prefetching: null, q: '', clientFilter: 0, page: 0,
     list: null, total: 0, more: false, loading: false, error: '', checked: new Set(),
     open: null, thread: null, threadLoading: false, expanded: new Set(), unread: null, seq: 0,
   };
@@ -38,7 +38,8 @@ window.CeteMail = (() => {
     img: 'M3 4H17V16H3V4ZM3 13L7.5 9L11 12L13 10.5L17 14M12.5 7.5V7.51',
   };
   const ROLE_ICON = { inbox: 'inbox', flagged: 'star', important: 'important', sent: 'sent', drafts: 'drafts', all: 'all', junk: 'junk', trash: 'trash' };
-  const CATS = [['primary', 'Principale'], ['promotions', 'Promotions'], ['social', 'Réseaux sociaux'], ['updates', 'Notifications'], ['', 'Tout']];
+  const CATS = [['', 'Tous'], ['primary', 'Principale'], ['promotions', 'Promotions'], ['social', 'Réseaux sociaux'], ['updates', 'Notifications']];
+  try { M.cat = localStorage.getItem('cete.mail.cat') || ''; M.uidnext = Number(localStorage.getItem('cete.mail.uidnext')) || 0; } catch { /* stockage indisponible */ }
   const GENERIC = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|gmx|proton|protonmail|pm|orange|wanadoo|free|sfr|neuf|laposte|bbox|numericable|club-internet|aliceadsl|yopmail|mail|zoho)\.[a-z.]+$/i;
 
   // ---------- Clients : adresse exacte, sinon domaine (hors messageries grand public) ----------
@@ -117,13 +118,20 @@ window.CeteMail = (() => {
   const personAvatar = (a, c) => (c ? ctx.avatar(c) : `<span class="avatar dark">${esc(initials(a))}</span>`);
 
   // ---------- Données ----------
-  const guardLoad = (fn) => async (...a) => { try { await fn(...a); } catch (e) { M.error = e.message; M.loading = false; paint(); } };
-  const loadFolders = guardLoad(async () => {
-    const r = await ctx.api('mail_folders', {});
-    M.folders = r.folders; M.gmail = r.gmail;
-    if (!folderById(M.folder)) M.folder = 'INBOX';
-    paintFolders();
-  });
+  // Premier affichage : dossiers, première page et non-lus en une seule requête (une seule connexion à Gmail).
+  async function boot() {
+    const seq = ++M.seq;
+    M.loading = true; M.error = '';
+    try {
+      const r = await ctx.api('mail_boot', { ...listParams(), since: M.uidnext, fresh: M.fresh });
+      M.fresh = false;
+      M.folders = r.folders; M.gmail = r.gmail;
+      news(r.unread);
+      if (seq === M.seq) applyList(r.list, false);
+    } catch (e) { M.error = e.message; }
+    M.loading = false;
+    paint();
+  }
   function listQuery() {
     let q = M.q;
     const c = M.clientFilter ? ctx.clientById(M.clientFilter) : null;
@@ -134,40 +142,88 @@ window.CeteMail = (() => {
     }
     return q;
   }
+  function listParams() {
+    const folder = M.clientFilter && M.gmail ? roleId('all') || M.folder : M.folder;
+    // Les onglets (Principale, Promotions…) ne s'appliquent qu'à la boîte de réception Gmail, hors recherche.
+    const cat = folder === 'INBOX' && !M.q && !M.clientFilter ? M.cat : '';
+    return { folder, page: M.page, q: listQuery(), cat };
+  }
+  const listKey = () => JSON.stringify({ ...listParams(), page: 0 });
+  function applyList(r, append) {
+    M.listFolder = listParams().folder;
+    M.list = append ? [...(M.list || []), ...r.messages] : r.messages;
+    M.total = r.total; M.more = r.more;
+    if (!append) M.cache.set(listKey(), { ...r, at: Date.now() });
+    const known = new Set(M.list.map((m) => m.uid));
+    M.checked.forEach((u) => { if (!known.has(u)) M.checked.delete(u); });
+  }
+  // Dossier déjà vu : affiché tout de suite depuis la mémoire, puis actualisé en arrière-plan.
   async function loadList(keepPage = false, silent = false) {
     const seq = ++M.seq;
     if (!keepPage) M.page = 0;
-    if (!silent) { M.loading = true; M.error = ''; paintList(); }
+    const hit = !keepPage && M.cache.get(listKey());
+    if (hit) { applyList(hit, false); silent = true; }
+    if (!silent) { M.loading = true; M.error = ''; }
+    paintList();
     try {
-      const folder = M.clientFilter && M.gmail ? roleId('all') || M.folder : M.folder;
-      const r = await ctx.api('mail_list', { folder, page: M.page, q: listQuery(), cat: folderRole(folder) === 'inbox' && M.gmail && !M.q && !M.clientFilter ? M.cat : '' });
+      const r = await ctx.api('mail_list', listParams());
       if (seq !== M.seq) return;
-      M.listFolder = folder;
-      M.list = M.page && keepPage ? [...(M.list || []), ...r.messages] : r.messages;
-      M.total = r.total; M.more = r.more; M.loading = false;
-      const known = new Set(M.list.map((m) => m.uid));
-      M.checked.forEach((u) => { if (!known.has(u)) M.checked.delete(u); });
+      applyList(r, M.page > 0 && keepPage);
+      M.loading = false;
     } catch (e) {
       if (seq !== M.seq) return;
-      M.loading = false; M.error = e.message;
+      M.loading = false;
+      if (!hit) M.error = e.message;
     }
     paintList();
   }
+  // Conversations : lecture anticipée au survol (sans marquer comme lu), ouverture instantanée ensuite.
+  const tkey = (folder, uid) => `${folder}|${uid}`;
+  function prefetch(uid) {
+    const folder = M.listFolder || M.folder;
+    const k = tkey(folder, uid);
+    const c = M.tcache.get(k);
+    if ((c && Date.now() - c.at < 120000) || M.prefetching) return;
+    M.prefetching = k;
+    ctx.api('mail_thread', { folder, uid, role: folderRole(folder), peek: true })
+      .then((r) => { M.tcache.set(k, { r, at: Date.now() }); }, () => {})
+      .finally(() => { M.prefetching = null; });
+  }
+  function markSeen(uid, row) {
+    if (row && !row.seen) { row.seen = true; if (M.unread) { M.unread = Math.max(0, M.unread - 1); badge(); } }
+    (M.list || []).filter((m) => row && row.thread && m.thread === row.thread).forEach((m) => { m.seen = true; });
+    const f = folderById(M.listFolder || M.folder);
+    if (f && f.unseen && row) { f.unseen = Math.max(0, f.unseen - 1); paintFolders(); }
+  }
   async function openThread(uid, folder = M.listFolder || M.folder) {
     const seq = ++M.tseq;
-    M.open = { folder, uid }; M.thread = null; M.threadLoading = true; M.expanded = new Set();
+    M.open = { folder, uid }; M.expanded = new Set();
+    const row = (M.list || []).find((m) => m.uid === uid);
+    const c = M.tcache.get(tkey(folder, uid));
+    const show = (r) => {
+      M.thread = r;
+      const last = r.messages[r.messages.length - 1];
+      if (last) M.expanded.add(last.uid);
+      r.messages.filter((m) => !m.seen).forEach((m) => M.expanded.add(m.uid));
+    };
+    if (c && Date.now() - c.at < 120000) {
+      show(c.r);
+      M.threadLoading = false;
+      const unseen = c.r.messages.filter((m) => !m.seen).map((m) => m.uid);
+      if (unseen.length) { ctx.api('mail_action', { folder: c.r.folder, uids: unseen, op: 'read' }).catch(() => {}); c.r.messages.forEach((m) => { m.seen = true; }); }
+      markSeen(uid, row);
+      paintList(); paintReader();
+      return;
+    }
+    M.thread = null; M.threadLoading = true;
     paintList(); paintReader();
     try {
       const r = await ctx.api('mail_thread', { folder, uid, role: folderRole(folder) });
       if (seq !== M.tseq) return;
-      M.thread = r;
-      const msgs = r.messages;
-      const last = msgs[msgs.length - 1];
-      if (last) M.expanded.add(last.uid);
-      // Marqués lus côté serveur : on met la liste à jour sans la recharger.
-      const row = (M.list || []).find((m) => m.uid === uid);
-      if (row && !row.seen) { row.seen = true; if (M.unread) { M.unread = Math.max(0, M.unread - 1); badge(); } }
-      (M.list || []).filter((m) => row && row.thread && m.thread === row.thread).forEach((m) => { m.seen = true; });
+      show(r);
+      r.messages.forEach((m) => { m.seen = true; });
+      M.tcache.set(tkey(folder, uid), { r, at: Date.now() });
+      markSeen(uid, row);
     } catch (e) {
       if (seq !== M.tseq) return;
       M.thread = { error: e.message, messages: [] };
@@ -176,25 +232,53 @@ window.CeteMail = (() => {
     paintList(); paintReader();
   }
   M.tseq = 0;
-  async function pollUnread() {
-    if (!conf().configured || document.hidden) return;
-    try {
-      const r = await ctx.api('mail_unread', {});
-      const changed = M.unread !== null && r.unread !== M.unread;
-      M.unread = r.unread; badge();
-      if (changed && ctx.route() === 'mail' && !M.q && !M.clientFilter && M.page === 0 && folderRole(M.folder) === 'inbox') loadList(false, true);
-    } catch { /* hors ligne : on réessaiera */ }
+  // Nouveaux mails : relève toutes les minutes (onglet visible) ; un nouveau mail fait pulser la pastille du menu « Mail ».
+  function news(r) {
+    if (!r) return;
+    const fresh = M.uidnext > 0 && r.uidnext > M.uidnext ? r.news || [] : [];
+    M.unread = r.unread;
+    if (r.uidnext) { M.uidnext = r.uidnext; try { localStorage.setItem('cete.mail.uidnext', String(r.uidnext)); } catch { /* */ } }
+    if (fresh.length) {
+      M.pulse = true;
+      const n = fresh[0];
+      ctx.toast(fresh.length > 1 ? `${fresh.length} nouveaux mails, dont ${n.from.name || n.from.email} : ${n.subject || '(sans objet)'}` : `Nouveau mail de ${n.from.name || n.from.email} : ${n.subject || '(sans objet)'}`);
+      M.cache.clear();
+      const f = folderById('INBOX') || (M.folders || []).find((x) => x.role === 'inbox');
+      if (f) { f.unseen = r.unread; paintFolders(); }
+    }
+    badge();
+    return fresh.length;
   }
-  setInterval(pollUnread, 180000);
+  async function pollUnread() {
+    if (!conf().configured || document.hidden || M.polling) return;
+    M.polling = true;
+    try {
+      const got = news(await ctx.api('mail_unread', { since: M.uidnext }));
+      if (got && ctx.route() === 'mail' && !M.q && !M.clientFilter && M.page === 0 && folderRole(M.folder) === 'inbox') loadList(false, true);
+    } catch { /* hors ligne : on réessaiera */ } finally { M.polling = false; }
+  }
+  setInterval(pollUnread, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pollUnread(); });
+  // Survol d'une ligne pendant 150 ms : la conversation est préparée.
+  let hoverT = null;
+  document.addEventListener('mouseover', (e) => {
+    const b = e.target.closest?.('.mrow-main');
+    if (!b) return;
+    clearTimeout(hoverT);
+    hoverT = setTimeout(() => prefetch(Number(b.dataset.id)), 150);
+  });
 
   function badge() {
     const a = document.querySelector('.nav-item[href="#/mail"]');
+    document.title = document.title.replace(/^\(\d+\+?\) /, '');
+    if (M.unread) document.title = `(${M.unread > 99 ? '99+' : M.unread}) ${document.title}`;
     if (!a) return;
     let b = a.querySelector('.nav-count');
     if (!M.unread) { b?.remove(); return; }
     if (!b) { b = document.createElement('span'); b.className = 'nav-count'; a.append(b); }
     b.textContent = M.unread > 99 ? '99+' : String(M.unread);
+    b.classList.toggle('pulse', !!M.pulse && ctx.route() !== 'mail');
+    b.title = M.pulse ? 'Nouveau mail' : `${M.unread} non lu${M.unread > 1 ? 's' : ''}`;
   }
 
   // ---------- Rendu ----------
@@ -293,7 +377,7 @@ window.CeteMail = (() => {
       return `<span class="matt">${ic(a.type.startsWith('image/') ? I.img : I.clip)}<a href="${esc(viewUrl({ f, u: m.uid, part: a.part, dl: viewable ? '' : 1 }))}" ${viewable ? 'target="_blank" rel="noopener"' : 'download'} title="${viewable ? 'Ouvrir' : 'Télécharger'} ${esc(a.name)}">${esc(a.name)}</a><span class="caption">${size(a.size)}</span>
         <a class="icon-btn" href="${esc(viewUrl({ f, u: m.uid, part: a.part, dl: 1 }))}" download aria-label="Télécharger ${esc(a.name)}" title="Télécharger">${ctx.icon('download')}</a></span>`;
     }).join('');
-    const src = viewUrl({ f, u: m.uid, img: trust().includes(m.from.email.toLowerCase()) ? 1 : 0 });
+    const src = viewUrl({ f, u: m.uid });
     const nAtt = m.attachments.length;
     return `<article class="mmsg ${open ? '' : 'closed'}" data-uid="${m.uid}">
       <header class="mmsg-head"><button class="mmsg-fold" data-act="mail-fold" data-id="${m.uid}" aria-expanded="${open}" ${multi ? '' : 'disabled'}>${personAvatar(m.from, clientOf([m.from]))}
@@ -355,8 +439,9 @@ window.CeteMail = (() => {
         <p class="caption">Un mot de passe d'application Google suffit (lecture en IMAP, envoi en SMTP). Les mails restent dans Gmail.</p>
         <a class="btn" href="#/configuration" data-act="mail-goconf">Configurer la messagerie</a></div></section>`;
     }
-    if (!M.folders && !M.loadingFolders) { M.loadingFolders = true; loadFolders().finally(() => { M.loadingFolders = false; }); }
-    if (!M.list && !M.loading && !M.error) loadList();
+    M.pulse = false;
+    if (!M.folders && !M.loading && !M.error) boot();
+    else if (!M.list && !M.loading && !M.error) loadList();
     const acts = `<form class="msearch" data-mail-search role="search"><span class="msearch-ic">${ctx.icon('search')}</span><input class="input" name="q" value="${esc(M.q)}" placeholder="${M.gmail ? 'Rechercher (syntaxe Gmail : from:, has:attachment…)' : 'Rechercher dans les mails'}" aria-label="Rechercher dans les mails"></form>
       <button class="btn" data-act="mail-compose">${ctx.icon('plus')}Nouveau message</button>`;
     return `${ctx.topbar('Mail', c.email, acts)}
@@ -408,6 +493,8 @@ window.CeteMail = (() => {
         const q = art.querySelector('.mq'); if (q) q.hidden = !hasQuote;
         const blocked = doc.querySelectorAll('img[data-blocked]').length;
         const bi = art.querySelector('.mimg'); if (bi) bi.hidden = !blocked;
+        const from = M.thread?.messages.find((x) => x.uid === Number(fr.dataset.uid))?.from.email.toLowerCase();
+        if (blocked && from && trust().includes(from)) showImages(fr);
         doc.addEventListener('click', (e) => {
           const a = e.target.closest('a[href^="mailto:"]');
           if (!a) return;
@@ -417,6 +504,13 @@ window.CeteMail = (() => {
         });
       });
     });
+  }
+  // Images distantes : relayées par le serveur, activées dans le cadre sans le recharger.
+  function showImages(fr) {
+    let doc;
+    try { doc = fr.contentDocument; } catch { return; }
+    doc?.querySelectorAll('img[data-blocked]').forEach((im) => { im.src = im.dataset.src; im.removeAttribute('data-blocked'); });
+    const bi = fr.closest('.mmsg')?.querySelector('.mimg'); if (bi) bi.hidden = true;
   }
   function trust() { try { return JSON.parse(localStorage.getItem('cete.mail.trust') || '[]'); } catch { return []; } }
 
@@ -438,14 +532,16 @@ window.CeteMail = (() => {
     (M.list || []).forEach((m) => [m.from, ...(m.to || [])].forEach((a) => a && a.email.toLowerCase() !== me() && add(a.name, a.email)));
     return [...seen.values()];
   }
-  const sig = () => (conf().signature ? `\n\n-- \n${conf().signature}` : '');
+  // Rédaction mise en forme : le contenu est du HTML simple (gras, italique, titre), nettoyé par le serveur à l'envoi.
+  const lines = (t) => esc(t).replace(/\n/g, '<br>');
+  const sig = () => (conf().signature ? `<div><br></div><div class="msig-c">-- <br>${lines(conf().signature)}</div>` : '');
   const reSubject = (s, p) => (p === 're' ? (/^re\s*:/i.test(s || '') ? s : `Re: ${s || ''}`) : (/^(tr|fwd?)\s*:/i.test(s || '') ? s : `Tr: ${s || ''}`));
   function quoteBlock(m, text) {
     const head = `Le ${new Date(m.date).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}, ${full(m.from)} a écrit :`;
-    return `\n\n${head}\n${text.split('\n').map((l) => '> ' + l).join('\n')}`;
+    return `<div><br></div><div>${esc(head)}</div><blockquote>${lines(text)}</blockquote>`;
   }
   function fwdBlock(m, text) {
-    return `\n\n---------- Message transféré ----------\nDe : ${full(m.from)}\nDate : ${when(m.date, true)}\nObjet : ${m.subject}\nÀ : ${(m.to || []).map(full).join(', ')}${(m.cc || []).length ? `\nCc : ${m.cc.map(full).join(', ')}` : ''}\n\n${text}`;
+    return `<div><br></div><div>---------- Message transféré ----------<br>De : ${esc(full(m.from))}<br>Date : ${esc(when(m.date, true))}<br>Objet : ${esc(m.subject)}<br>À : ${esc((m.to || []).map(full).join(', '))}${(m.cc || []).length ? `<br>Cc : ${esc(m.cc.map(full).join(', '))}` : ''}</div><div><br></div><div>${lines(text)}</div>`;
   }
   function startReply(uid, mode) {
     const m = M.thread.messages.find((x) => x.uid === Number(uid));
@@ -480,17 +576,45 @@ window.CeteMail = (() => {
       <label class="mfield" ${o.cc ? '' : 'hidden'} data-cc><span>Cc</span><input class="input" name="cc" list="mail-book" value="${esc(o.cc || '')}" autocomplete="off"></label>
       <label class="mfield" hidden data-cc><span>Cci</span><input class="input" name="bcc" list="mail-book" autocomplete="off"></label>
       <label class="mfield"><span>Objet</span><input class="input" name="subject" value="${esc(o.subject || '')}"></label>
-      <textarea class="input mbody" name="body" rows="14" aria-label="Message"></textarea>
+      <div class="mtools" role="toolbar" aria-label="Mise en forme">
+        <button type="button" data-fmt="bold" title="Gras (⌘B)" aria-label="Gras"><b>G</b></button>
+        <button type="button" data-fmt="italic" title="Italique (⌘I)" aria-label="Italique"><i>I</i></button>
+        <span class="mtools-sep"></span>
+        <button type="button" data-fmt="h2" title="Titre" aria-label="Titre">Titre</button>
+      </div>
+      <div class="input mbody" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
       ${fwdAtt.length ? `<div class="matts">${fwdAtt.map((a) => `<label class="matt"><input type="checkbox" name="fwd" value="${esc(a.part)}" checked>${ic(I.clip)}<span>${esc(a.name)}</span><span class="caption">${size(a.size)}</span></label>`).join('')}</div>` : ''}
       <div class="mfiles"><label class="btn ghost small">${ic(I.clip)}Joindre des fichiers<input type="file" name="files" multiple hidden></label><span class="caption" data-files></span></div>
       <p class="error" role="alert"></p>
       <div class="acts"><span class="caption left">⌘ ↵ pour envoyer</span><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" type="submit">${ic(I.sent)}Envoyer</button></div>
     </form></div>`;
-    const form = root.querySelector('form'), body = form.querySelector('textarea');
-    body.value = (o.body || '') + sig();
+    const form = root.querySelector('form'), body = form.querySelector('.mbody');
+    body.innerHTML = '<div><br></div>' + sig() + (o.quoteOf ? '<div data-quote class="caption">Chargement du message d\'origine…</div>' : '');
+    try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch { /* navigateur ancien */ }
+    const caretStart = () => { const r = document.createRange(); r.setStart(body.firstChild || body, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+    // Barre de mise en forme : gras, italique, titre (bascule titre ↔ texte). Le collage se fait en texte brut.
+    const tools = form.querySelector('.mtools');
+    const refresh = () => {
+      if (!body.contains(getSelection().anchorNode)) return;
+      tools.querySelector('[data-fmt=bold]').classList.toggle('on', document.queryCommandState('bold'));
+      tools.querySelector('[data-fmt=italic]').classList.toggle('on', document.queryCommandState('italic'));
+      tools.querySelector('[data-fmt=h2]').classList.toggle('on', /^h2$/i.test(document.queryCommandValue('formatBlock')));
+    };
+    tools.addEventListener('mousedown', (e) => {
+      const b = e.target.closest('[data-fmt]');
+      if (!b) return;
+      e.preventDefault(); // garde la sélection dans le message
+      if (!body.contains(getSelection().anchorNode)) body.focus();
+      const f = b.dataset.fmt;
+      if (f === 'h2') document.execCommand('formatBlock', false, /^h2$/i.test(document.queryCommandValue('formatBlock')) ? 'div' : 'h2');
+      else document.execCommand(f);
+      refresh();
+    });
+    document.addEventListener('selectionchange', refresh);
+    body.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
     let dirty = false;
     form.addEventListener('input', () => { dirty = true; });
-    const close = (force) => { if (!force && dirty && !confirm('Abandonner ce message ?')) return; root.innerHTML = ''; draftOpen = false; };
+    const close = (force) => { if (!force && dirty && !confirm('Abandonner ce message ?')) return; root.innerHTML = ''; draftOpen = false; document.removeEventListener('selectionchange', refresh); };
     root.querySelector('[data-close]').onclick = () => close(false);
     root.querySelector('.modal-back').addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back') && !dirty) close(true); });
     form.addEventListener('keydown', (e) => {
@@ -504,13 +628,11 @@ window.CeteMail = (() => {
       form.querySelector('[data-files]').textContent = fs.length ? fs.map((f) => `${f.name} (${size(f.size)})`).join(', ') : '';
     });
     if (o.quoteOf) {
-      body.value += '\n\n…';
       ctx.api('mail_text', { folder: (o.reply || o.forward).folder, uid: o.quoteOf.uid }).then((r) => {
         const text = r.text.trim();
-        const block = o.mode === 'forward' ? fwdBlock(o.quoteOf, text) : quoteBlock(o.quoteOf, text);
-        body.value = body.value.replace(/\n\n…$/, block);
-        body.setSelectionRange(0, 0);
-      }, () => { body.value = body.value.replace(/\n\n…$/, ''); });
+        const ph = body.querySelector('[data-quote]');
+        if (ph) ph.outerHTML = o.mode === 'forward' ? fwdBlock(o.quoteOf, text) : quoteBlock(o.quoteOf, text);
+      }, () => { body.querySelector('[data-quote]')?.remove(); });
     }
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -519,7 +641,8 @@ window.CeteMail = (() => {
       const err = form.querySelector('.error');
       if (!v.to.trim() && !v.cc?.trim() && !v.bcc?.trim()) { err.textContent = 'Ajoute au moins un destinataire.'; return; }
       if (!v.subject.trim() && !confirm('Envoyer ce message sans objet ?')) return;
-      const payload = { to: v.to, cc: v.cc || '', bcc: v.bcc || '', subject: v.subject, body: body.value.replace(/\n\n…$/, ''), reply: o.reply || null,
+      body.querySelector('[data-quote]')?.remove();
+      const payload = { to: v.to, cc: v.cc || '', bcc: v.bcc || '', subject: v.subject, html: body.innerHTML, body: body.innerText, reply: o.reply || null,
         forward: o.forward ? { folder: o.forward.folder, uid: o.forward.uid, parts: [...form.querySelectorAll('[name=fwd]:checked')].map((x) => x.value) } : null };
       const files = [...filesIn.files];
       if (files.reduce((s, f) => s + f.size, 0) > 24e6) { err.textContent = 'Pièces jointes trop lourdes : 25 Mo au total.'; return; }
@@ -538,13 +661,14 @@ window.CeteMail = (() => {
       } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.lastChild.textContent = 'Envoyer'; }
     };
     (o.to ? (o.subject ? body : form.querySelector('[name=subject]')) : form.querySelector('[name=to]')).focus();
-    if (o.to && o.subject) body.setSelectionRange(0, 0);
+    if (o.to && o.subject) caretStart();
   }
 
   // ---------- Actions ----------
   const listUids = (uid) => { const g = grouped().find((x) => x.uid === Number(uid)); return g ? g.uids : [Number(uid)]; };
   async function act(op, folder, uids, extra = {}) {
     await ctx.api('mail_action', { folder, uids, op, ...extra });
+    M.cache.clear(); M.tcache.clear(); // les copies en mémoire ne reflètent plus la boîte
   }
   const LEAVES = { archive: 'Conversation archivée.', trash: 'Conversation placée dans la corbeille.', spam: 'Conversation signalée comme spam.', inbox: 'Conversation remise dans la boîte de réception.', delete: 'Conversation supprimée définitivement.' };
   async function threadAct(op) {
@@ -619,10 +743,10 @@ window.CeteMail = (() => {
     'mail-goconf': () => {},
     'mail-folder': (id) => { M.folder = id; M.clientFilter = 0; M.q = ''; M.list = null; M.checked.clear(); M.open = null; M.thread = null; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; paintFolders(); paintReader(); loadList(); },
     'mail-client': (id) => { M.clientFilter = Number(id); M.q = ''; M.list = null; M.checked.clear(); paintFolders(); loadList(); },
-    'mail-cat': (id) => { M.cat = id; M.list = null; M.checked.clear(); loadList(); },
+    'mail-cat': (id) => { M.cat = id; try { localStorage.setItem('cete.mail.cat', id); } catch { /* */ } M.list = null; M.checked.clear(); loadList(); },
     'mail-clear': () => { M.q = ''; M.clientFilter = 0; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; M.list = null; paintFolders(); loadList(); },
-    'mail-refresh': () => { loadList(); loadFolders(); pollUnread(); },
-    'mail-retry': () => { M.error = ''; M.list = null; if (!M.folders) loadFolders(); loadList(); if (M.open) openThread(M.open.uid, M.open.folder); },
+    'mail-refresh': () => { M.cache.clear(); M.tcache.clear(); M.fresh = true; boot(); },
+    'mail-retry': () => { M.error = ''; M.list = null; if (!M.folders) boot(); else loadList(); if (M.open) openThread(M.open.uid, M.open.folder); },
     'mail-more': () => { M.page++; loadList(true); },
     'mail-open': (id) => openThread(Number(id)),
     'mail-close': () => { M.open = null; M.thread = null; paintList(); paintReader(); },
@@ -656,7 +780,7 @@ window.CeteMail = (() => {
       const body = fr?.contentDocument?.body;
       if (body) { body.classList.toggle('hideq'); fr.style.height = Math.max(60, fr.contentDocument.documentElement.scrollHeight) + 'px'; }
     },
-    'mail-images': (id) => { const fr = document.querySelector(`iframe[data-uid="${id}"]`); if (fr) fr.src = fr.src.replace(/([?&])img=0/, '$1img=1'); },
+    'mail-images': (id) => { const fr = document.querySelector(`iframe[data-uid="${id}"]`); if (fr) showImages(fr); },
     'mail-trust': (id) => {
       const m = M.thread?.messages.find((x) => x.uid === Number(id));
       if (!m) return;

@@ -209,10 +209,14 @@ final class ImapClient
             if (strtoupper(substr($r, strlen($tag) + 1, 2)) !== 'OK') {
                 api_error(422, 'Gmail a refusé la connexion : vérifie l\'adresse et le mot de passe d\'application (validation en deux étapes activée sur le compte).');
             }
+            // Gmail donne ses capacités dans la réponse au LOGIN : pas de commande CAPABILITY à attendre.
+            if (preg_match('/\[CAPABILITY ([^\]]+)\]/i', $r, $m)) $this->caps = array_map('strtoupper', preg_split('/\s+/', trim($m[1])));
             break;
         }
-        foreach ($this->cmd('CAPABILITY') as $l) {
-            if (str_starts_with(strtoupper($l), 'CAPABILITY ')) $this->caps = array_map('strtoupper', preg_split('/\s+/', trim(substr($l, 11))));
+        if (!$this->caps) {
+            foreach ($this->cmd('CAPABILITY') as $l) {
+                if (str_starts_with(strtoupper($l), 'CAPABILITY ')) $this->caps = array_map('strtoupper', preg_split('/\s+/', trim(substr($l, 11))));
+            }
         }
         $this->gmail = in_array('X-GM-EXT-1', $this->caps, true);
     }
@@ -234,12 +238,37 @@ final class ImapClient
         return $this->exists;
     }
 
+    /**
+     * Plusieurs commandes envoyées d'un coup, réponses lues ensuite (un seul aller-retour réseau au lieu d'un par commande).
+     * Commandes sans littéral uniquement. Une commande refusée renvoie une liste vide.
+     * @return array<int, string[]>
+     */
+    public function cmdMany(array $cmds): array
+    {
+        if (!$cmds) return [];
+        $tags = [];
+        $buf = '';
+        foreach (array_values($cmds) as $i => $c) { $tags[$i] = 'C' . (++$this->n); $buf .= $tags[$i] . ' ' . $c . "\r\n"; }
+        $this->write($buf);
+        $out = array_fill(0, count($tags), []);
+        $i = 0;
+        while ($i < count($tags)) {
+            $r = $this->response();
+            if (str_starts_with($r, $tags[$i] . ' ')) {
+                if (strtoupper(substr($r, strlen($tags[$i]) + 1, 2)) !== 'OK') $out[$i] = [];
+                $i++;
+                continue;
+            }
+            if ($r[0] === '*') $out[$i][] = substr($r, 2);
+        }
+        return $out;
+    }
+
     /** @return array<int, array> réponses FETCH par UID (clés en majuscules) */
-    public function fetch(string $set, string $items, bool $byUid = true): array
+    public static function fetchRows(array $untagged): array
     {
         $out = [];
-        if ($set === '') return $out;
-        foreach ($this->cmd(($byUid ? 'UID FETCH ' : 'FETCH ') . $set . ' (' . $items . ($byUid || str_contains($items, 'UID') ? '' : ' UID') . ')') as $l) {
+        foreach ($untagged as $l) {
             if (!preg_match('/^\d+ FETCH /i', $l)) continue;
             $t = imap_parse($l);
             $list = $t[2] ?? [];
@@ -248,6 +277,12 @@ final class ImapClient
             if (isset($row['UID'])) $out[(int)$row['UID']] = ($out[(int)$row['UID']] ?? []) + $row;
         }
         return $out;
+    }
+
+    public function fetch(string $set, string $items, bool $byUid = true): array
+    {
+        if ($set === '') return [];
+        return self::fetchRows($this->cmd(($byUid ? 'UID FETCH ' : 'FETCH ') . $set . ' (' . $items . ($byUid || str_contains($items, 'UID') ? '' : ' UID') . ')'));
     }
 
     /** @return int[] */
@@ -263,14 +298,25 @@ final class ImapClient
 
     public function status(string $box): array
     {
-        foreach ($this->cmd('STATUS ' . imap_q($box) . ' (MESSAGES UNSEEN)', true) as $l) {
-            $t = imap_parse($l);
-            $v = $t[2] ?? [];
+        return $this->statusMany([$box])[$box];
+    }
+
+    /** Compteurs de plusieurs dossiers en une rafale : total, non lus, prochain UID (arrivée de nouveaux mails). */
+    public function statusMany(array $boxes): array
+    {
+        $boxes = array_values($boxes);
+        $res = $this->cmdMany(array_map(fn($b) => 'STATUS ' . imap_q($b) . ' (MESSAGES UNSEEN UIDNEXT)', $boxes));
+        $out = [];
+        foreach ($boxes as $i => $b) {
             $r = [];
-            for ($i = 0; $i + 1 < count($v); $i += 2) $r[strtolower((string)$v[$i])] = (int)$v[$i + 1];
-            return ['total' => $r['messages'] ?? 0, 'unseen' => $r['unseen'] ?? 0];
+            foreach ($res[$i] ?? [] as $l) {
+                $t = imap_parse($l);
+                $v = $t[2] ?? [];
+                for ($k = 0; $k + 1 < count($v); $k += 2) $r[strtolower((string)$v[$k])] = (int)$v[$k + 1];
+            }
+            $out[$b] = ['total' => $r['messages'] ?? 0, 'unseen' => $r['unseen'] ?? 0, 'uidnext' => $r['uidnext'] ?? 0];
         }
-        return ['total' => 0, 'unseen' => 0];
+        return $out;
     }
 
     public function has(string $cap): bool
@@ -491,10 +537,36 @@ function mail_real_size(array $p): int
 
 // ---------- Dossiers ----------
 
-/** Dossiers (libellés Gmail) avec rôle, nom affiché et non-lus. */
-function mail_folders(bool $counts = true): array
+/**
+ * Dossiers (libellés Gmail) avec rôle, nom affiché et non-lus. La liste des dossiers change rarement :
+ * elle est gardée 10 minutes (actualisation forcée par le bouton ↻) ; les compteurs, eux, sont toujours relus, en une seule rafale.
+ */
+function mail_folders(bool $counts = true, bool $fresh = false): array
 {
+    static $mem = null;
     $im = mail_imap();
+    $email = mail_settings()['email'] ?? '';
+    $cache = $mem ?? setting_get('mail_boxes');
+    if (!$fresh && is_array($cache) && ($cache['email'] ?? '') === $email && time() - (int)($cache['at'] ?? 0) < 600 && !empty($cache['list'])) {
+        $out = $cache['list'];
+    } else {
+        $out = mail_folders_list($im);
+        $cache = ['email' => $email, 'at' => time(), 'list' => $out];
+        setting_set('mail_boxes', $cache);
+    }
+    $mem = $cache;
+    if ($counts) {
+        // Comptages coûteux et peu utiles (Tous les messages, Corbeille, Important, Envoyés) : non demandés.
+        $ids = array_column(array_filter($out, fn($f) => !in_array($f['role'], ['all', 'trash', 'important', 'sent'], true)), 'id');
+        $st = $im->statusMany($ids);
+        foreach ($out as &$f) if (isset($st[$f['id']])) $f += $st[$f['id']];
+        unset($f);
+    }
+    return $out;
+}
+
+function mail_folders_list(ImapClient $im): array
+{
     $out = [];
     foreach ($im->cmd('LIST "" "*"') as $l) {
         $t = imap_parse($l);
@@ -511,13 +583,6 @@ function mail_folders(bool $counts = true): array
     }
     $order = array_flip(array_keys(MAIL_ROLES));
     usort($out, fn($a, $b) => [$a['role'] === '' ? 1 : 0, $order[$a['role']] ?? 99, mb_strtolower($a['name'])] <=> [$b['role'] === '' ? 1 : 0, $order[$b['role']] ?? 99, mb_strtolower($b['name'])]);
-    if ($counts) {
-        foreach ($out as &$f) {
-            if (in_array($f['role'], ['all', 'trash', 'important', 'sent'], true)) continue; // comptage coûteux et peu utile
-            $f += $im->status($f['id']);
-        }
-        unset($f);
-    }
     return $out;
 }
 
@@ -539,11 +604,16 @@ function mail_box(string $box): string
 const MAIL_SUMMARY = 'UID FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE';
 
 /** Lignes de liste (expéditeur, objet, date, drapeaux, aperçu). */
-function mail_rows(ImapClient $im, array $uids, bool $snippets = true): array
+function mail_rows(ImapClient $im, array $uids, bool $snippets = true, ?string $seq = null): array
 {
-    if (!$uids) return [];
     $items = MAIL_SUMMARY . ($im->gmail ? ' X-GM-THRID X-GM-LABELS' : '');
-    $raw = $im->fetch(implode(',', $uids), $items);
+    if ($seq !== null) { // page d'un dossier : par numéros de séquence, sans recherche préalable des UID
+        $raw = $im->fetch($seq, $items, false);
+        $uids = array_keys($raw);
+    } else {
+        if (!$uids) return [];
+        $raw = $im->fetch(implode(',', $uids), $items);
+    }
     $rows = [];
     $want = []; // partie texte → UID, pour les aperçus
     foreach ($raw as $uid => $r) {
@@ -566,11 +636,22 @@ function mail_rows(ImapClient $im, array $uids, bool $snippets = true): array
             if ($p) $want[$p['part']][$uid] = $p;
         }
     }
+    // Aperçus : une commande par partie (texte ou HTML), toutes envoyées d'un coup.
+    $groups = [];
     foreach ($want as $part => $list) {
+        foreach ($list as $uid => $p) $groups[$part . '|' . $p['type']][$uid] = $p;
+    }
+    $cmds = [];
+    foreach ($groups as $key => $list) {
+        [$part, $type] = explode('|', $key);
+        $cmds[] = 'UID FETCH ' . implode(',', array_keys($list)) . " (UID BODY.PEEK[$part]<0." . ($type === 'text/html' ? 6000 : 700) . '>)';
+    }
+    $res = $im->cmdMany($cmds);
+    foreach (array_values($groups) as $gi => $list) {
         $isHtml = reset($list)['type'] === 'text/html';
-        foreach ($im->fetch(implode(',', array_keys($list)), "UID BODY.PEEK[$part]<0." . ($isHtml ? 6000 : 700) . '>') as $uid => $r) {
+        foreach (ImapClient::fetchRows($res[$gi] ?? []) as $uid => $r) {
             $p = $list[$uid] ?? null;
-            if (!$p || $p['type'] !== ($isHtml ? 'text/html' : 'text/plain')) continue;
+            if (!$p) continue;
             $body = '';
             foreach ($r as $k => $v) if (str_starts_with($k, 'BODY[')) $body = (string)$v;
             $txt = mail_decode_partial($body, $p['enc'], $p['charset']);
@@ -604,13 +685,14 @@ function mail_list(array $in): array
     $page = max(0, (int)($in['page'] ?? 0));
     $q = trim(mb_substr((string)($in['q'] ?? ''), 0, 500));
     $cat = (string)($in['cat'] ?? '');
-    if ($cat !== '' && $im->gmail && isset(MAIL_CATS[$cat])) $q = trim(MAIL_CATS[$cat] . ' ' . $q);
+    if ($cat !== '' && $im->gmail && isset(MAIL_CATS[$cat]) && strtoupper($box) === 'INBOX') $q = trim(MAIL_CATS[$cat] . ' ' . $q);
     $exists = $im->open($box);
     if ($q === '') {
         $end = $exists - $page * MAIL_PAGE;
         if ($end < 1) return ['messages' => [], 'total' => $exists, 'page' => $page, 'more' => false];
         $start = max(1, $end - MAIL_PAGE + 1);
-        $uids = array_keys($im->fetch("$start:$end", 'UID', false));
+        $seq = "$start:$end";
+        $uids = [];
         $total = $exists;
         $more = $start > 1;
     } else {
@@ -621,20 +703,50 @@ function mail_list(array $in): array
         $start = max(0, $end - MAIL_PAGE);
         $uids = $end > 0 ? array_slice($all, $start, $end - $start) : [];
         $more = $start > 0;
+        $seq = null;
     }
-    return ['messages' => mail_rows($im, $uids), 'total' => $total, 'page' => $page, 'more' => $more, 'gmail' => $im->gmail];
+    return ['messages' => mail_rows($im, $uids, true, $seq), 'total' => $total, 'page' => $page, 'more' => $more, 'gmail' => $im->gmail];
 }
 
 /** Nombre de non-lus de la boîte de réception (pastille de la barre latérale). */
-function mail_unread(): array
+function mail_unread(array $in = []): array
+{
+    mail_release();
+    return mail_inbox_news(mail_imap(), (int)($in['since'] ?? 0));
+}
+
+/**
+ * Non-lus de la boîte de réception et nouveaux mails arrivés depuis le dernier passage (UIDNEXT) :
+ * le navigateur garde le dernier UIDNEXT vu et ne reçoit que les mails plus récents (expéditeur, objet).
+ */
+function mail_inbox_news(ImapClient $im, int $since, ?array $st = null): array
+{
+    $st ??= $im->status('INBOX');
+    $out = ['unread' => $st['unseen'], 'uidnext' => $st['uidnext'], 'news' => []];
+    if ($since > 0 && $st['uidnext'] > $since) {
+        $im->open('INBOX');
+        $raw = $im->fetch($since . ':*', 'UID FLAGS ENVELOPE');
+        krsort($raw);
+        foreach ($raw as $uid => $r) {
+            if ($uid < $since || !isset($r['ENVELOPE'])) continue;
+            if (in_array('\\seen', array_map('strtolower', array_map('strval', (array)($r['FLAGS'] ?? []))), true)) continue;
+            $out['news'][] = ['uid' => $uid, 'from' => mail_addr_list($r['ENVELOPE'][2] ?? null)[0] ?? ['name' => '', 'email' => ''], 'subject' => mail_hdr($r['ENVELOPE'][1] ?? '')];
+            if (count($out['news']) >= 5) break;
+        }
+    }
+    return $out;
+}
+
+/** Premier affichage de la page : dossiers, première page du dossier et non-lus, sur une seule connexion. */
+function mail_boot(array $in): array
 {
     mail_release();
     $im = mail_imap();
-    if ($im->gmail) { // non-lus de l'onglet Principale, comme dans Gmail
-        $im->open('INBOX');
-        return ['unread' => count($im->search(['CHARSET UTF-8 X-GM-RAW ', new ImapLit('category:primary is:unread')]))];
-    }
-    return ['unread' => $im->status('INBOX')['unseen']];
+    $folders = mail_folders(true, !empty($in['fresh']));
+    $inbox = null;
+    foreach ($folders as $f) if ($f['role'] === 'inbox') $inbox = $f;
+    $news = mail_inbox_news($im, (int)($in['since'] ?? 0), $inbox && isset($inbox['uidnext']) ? $inbox : null);
+    return ['folders' => $folders, 'gmail' => $im->gmail, 'list' => mail_list($in), 'unread' => $news];
 }
 
 /**
@@ -664,10 +776,12 @@ function mail_thread(array $in): array
     $raw = $im->fetch(implode(',', $uids), MAIL_SUMMARY . ' BODY.PEEK[HEADER.FIELDS (REFERENCES REPLY-TO LIST-UNSUBSCRIBE)]' . ($im->gmail ? ' X-GM-LABELS' : ''));
     $msgs = [];
     $unseen = [];
+    $bodies = [];
     foreach ($raw as $u => $r) {
         if (!isset($r['ENVELOPE']) || !in_array($u, $uids, true)) continue;
         $env = $r['ENVELOPE'];
         $lay = mail_layout(mail_parts($r['BODYSTRUCTURE'] ?? []));
+        $bodies[$u] = $lay['html'] ?? $lay['text'];
         $flags = array_map('strtolower', array_map('strval', (array)($r['FLAGS'] ?? [])));
         if (!in_array('\\seen', $flags, true)) $unseen[] = $u;
         $hdr = '';
@@ -682,10 +796,30 @@ function mail_thread(array $in): array
             'msgid' => trim((string)($env[9] ?? '')), 'references' => $refs, 'unsubscribe' => $unsub,
             'flagged' => in_array('\\flagged', $flags, true), 'labels' => $labels, 'sent' => in_array('\\Sent', $labels, true),
             'attachments' => $lay['attachments'], 'hasBody' => (bool)($lay['html'] ?? $lay['text']), 'size' => (int)($r['RFC822.SIZE'] ?? 0),
+            'seen' => in_array('\\seen', $flags, true),
         ];
     }
     usort($msgs, fn($a, $b) => strcmp($a['date'], $b['date']) ?: $a['uid'] <=> $b['uid']);
-    if ($unseen) $im->cmd('UID STORE ' . implode(',', $unseen) . ' +FLAGS.SILENT (\\Seen)', true);
+    // « peek » : lecture anticipée (survol de la liste), sans marquer comme lu.
+    if ($unseen && empty($in['peek'])) $im->cmd('UID STORE ' . implode(',', $unseen) . ' +FLAGS.SILENT (\\Seen)', true);
+    // Corps des derniers messages rendus tout de suite et gardés en cache : leurs cadres s'affichent sans nouvelle connexion à Gmail.
+    $todo = [];
+    foreach (array_slice(array_reverse(array_column($msgs, 'uid')), 0, 6) as $u) {
+        $p = $bodies[$u] ?? null;
+        if ($p && $p['size'] < 400_000 && mail_cache_get($box, $u) === null) $todo[$u] = $p;
+    }
+    if ($todo) {
+        $res = $im->cmdMany(array_map(fn($u, $p) => "UID FETCH $u (UID BODY.PEEK[{$p['part']}])", array_keys($todo), $todo));
+        $k = 0;
+        foreach ($todo as $u => $p) {
+            $row = ImapClient::fetchRows($res[$k++] ?? [])[$u] ?? [];
+            $data = null;
+            foreach ($row as $key => $v) if (str_starts_with($key, 'BODY[')) $data = (string)$v;
+            if ($data === null) continue;
+            $body = mail_decode($data, $p['enc'], $p['charset'] ?? 'utf-8');
+            mail_cache_put($box, $u, mail_render($p['type'] === 'text/html' ? 'html' : 'text', $body, $box, $u));
+        }
+    }
     return ['folder' => $box, 'messages' => $msgs, 'gmail' => $im->gmail, 'labels' => $im->gmail ? mail_labels_union($msgs) : []];
 }
 
@@ -924,7 +1058,11 @@ function mail_send(array $in, array $files = []): array
     if (!$to && !$cc && !$bcc) api_error(422, 'Ajoute au moins un destinataire.');
     if (count($to) + count($cc) + count($bcc) > 100) api_error(422, '100 destinataires au maximum.');
     $subject = mb_substr(trim(str_replace(["\r", "\n"], ' ', (string)($in['subject'] ?? ''))), 0, 500);
-    $body = str_replace("\r", '', (string)($in['body'] ?? ''));
+    $html = trim((string)($in['html'] ?? ''));
+    if (strlen($html) > 4_000_000) api_error(422, 'Message trop long.');
+    // Rédaction mise en forme (gras, italique, titre) : HTML nettoyé + version texte pour les messageries qui n'affichent pas le HTML.
+    $html = $html !== '' ? mail_compose_html($html) : '';
+    $body = $html !== '' ? mail_html_to_text(preg_replace('#<blockquote\b[^>]*>(.*?)</blockquote>#is', '<blockquote>$1</blockquote>', $html)) : str_replace("\r", '', (string)($in['body'] ?? ''));
     if (strlen($body) > 2_000_000) api_error(422, 'Message trop long.');
 
     $attach = [];
@@ -984,6 +1122,12 @@ function mail_send(array $in, array $files = []): array
     $h[] = 'MIME-Version: 1.0';
     $h[] = 'X-Mailer: Environnement Cete';
     $text = "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" . quoted_printable_encode(str_replace("\n", "\r\n", $body));
+    if ($html !== '') {
+        $ba = '=_cete_alt_' . bin2hex(random_bytes(8));
+        $doc = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div dir="ltr" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">' . $html . '</div></body></html>';
+        $text = "Content-Type: multipart/alternative; boundary=\"$ba\"\r\n\r\n--$ba\r\n$text\r\n--$ba\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+            . quoted_printable_encode($doc) . "\r\n--$ba--\r\n";
+    }
     if ($attach) {
         $b = '=_cete_' . bin2hex(random_bytes(10));
         $msg = implode("\r\n", $h) . "\r\nContent-Type: multipart/mixed; boundary=\"$b\"\r\n\r\nThis is a multi-part message in MIME format.\r\n\r\n--$b\r\n$text\r\n";
@@ -1005,4 +1149,196 @@ function mail_send(array $in, array $files = []): array
         try { $im = mail_imap(); $im->open(mail_box((string)$reply['folder']), true); $im->cmd('UID STORE ' . (int)$reply['uid'] . ' +FLAGS.SILENT (\\Answered)', true); } catch (Throwable $e) { /* sans gravité */ }
     }
     return ['ok' => true];
+}
+
+// ---------- Rendu des messages (cadre isolé) et cache ----------
+
+const MAIL_CACHE_TTL = 1800;
+
+function mail_cache_file(string $box, int $uid): string
+{
+    $root = __DIR__ . '/../private';
+    $dir = "$root/mailcache";
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+        if (!is_file("$root/.htaccess")) @file_put_contents("$root/.htaccess", "Require all denied\n");
+    }
+    return $dir . '/' . hash('sha256', (mail_settings()['email'] ?? '') . '|' . $box . '|' . $uid) . '.bin';
+}
+
+/** Corps déjà rendu (chiffré sur le disque, 30 minutes). */
+function mail_cache_get(string $box, int $uid): ?string
+{
+    $f = mail_cache_file($box, $uid);
+    if (!is_file($f) || filemtime($f) < time() - MAIL_CACHE_TTL) return null;
+    $raw = (string)@file_get_contents($f);
+    $n = SODIUM_CRYPTO_SECRETBOX_NONCEBYTES;
+    $plain = strlen($raw) > $n ? sodium_crypto_secretbox_open(substr($raw, $n), substr($raw, 0, $n), vault_key()) : false;
+    return $plain === false ? null : $plain;
+}
+
+function mail_cache_put(string $box, int $uid, string $html): void
+{
+    $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
+    $f = mail_cache_file($box, $uid);
+    @file_put_contents($f, $nonce . sodium_crypto_secretbox($html, $nonce, vault_key()), LOCK_EX);
+    @chmod($f, 0600);
+    if (random_int(1, 25) === 1) { // ménage des rendus expirés
+        foreach (glob(dirname(mail_cache_file($box, $uid)) . '/*.bin') ?: [] as $old) if (filemtime($old) < time() - MAIL_CACHE_TTL) @unlink($old);
+    }
+}
+
+function mail_view_url(array $q): string
+{
+    return 'mailview.php?' . http_build_query($q);
+}
+
+/** Document complet affiché dans le cadre du message. */
+function mail_render(string $type, string $body, string $box, int $uid): string
+{
+    [$html, $styles] = $type === 'html' ? mail_view_html($body, $box, $uid) : [mail_view_text($body), ''];
+    return mail_doc($html, $styles);
+}
+
+function mail_doc(string $body, string $styles): string
+{
+    $base = 'html{background:#fff;color-scheme:light}body{margin:0;padding:22px 26px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}'
+        . 'img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:#6f5d4e}.txt{white-space:pre-wrap}.err{color:#6f5d4e}'
+        . '.q{color:#6b6b6b;border-left:2px solid #ddd;padding-left:12px;margin-top:8px}'
+        . '.hideq .gmail_quote,.hideq .gmail_extra,.hideq blockquote[type=cite],.hideq .q,.hideq #divRplyFwdMsg,.hideq #divRplyFwdMsg~*,.hideq .yahoo_quoted,.hideq #appendonsend~*{display:none!important}';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank"><style>' . $base . '</style>' . $styles . '</head><body class="hideq">' . $body . '</body></html>';
+}
+
+/** Texte brut → HTML : échappé, liens cliquables, citation repliée. */
+function mail_view_text(string $t): string
+{
+    $t = str_replace("\r", '', $t);
+    $lines = explode("\n", $t);
+    $cut = null;
+    foreach ($lines as $i => $l) {
+        if (preg_match('/^\s*>/', $l)) {
+            $cut = $i;
+            if ($i > 0 && preg_match('/(a écrit|wrote)\s*:\s*$/iu', $lines[$i - 1])) $cut = $i - 1;
+            elseif ($i > 1 && trim($lines[$i - 1]) === '' && preg_match('/(a écrit|wrote)\s*:\s*$/iu', $lines[$i - 2])) $cut = $i - 2;
+            break;
+        }
+    }
+    $fmt = function (string $s): string {
+        $s = htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return preg_replace_callback('#\bhttps?://[^\s<>"\']+#i', fn($m) => '<a href="' . rtrim($m[0], '.,;:)') . '" rel="noopener noreferrer">' . $m[0] . '</a>', $s);
+    };
+    if ($cut === null) return '<div class="txt">' . $fmt($t) . '</div>';
+    return '<div class="txt">' . $fmt(rtrim(implode("\n", array_slice($lines, 0, $cut)))) . '</div><div class="txt q">' . $fmt(implode("\n", array_slice($lines, $cut))) . '</div>';
+}
+
+/**
+ * Nettoyage du HTML d'un message : ni script, ni formulaire, ni objet embarqué. Les images distantes sont désactivées
+ * (data-src vers le relais du serveur) : la page les active sur demande, sans recharger le message.
+ */
+function mail_view_html(string $html, string $box, int $uid): array
+{
+    $prev = libxml_use_internal_errors(true);
+    $doc = new DOMDocument();
+    $html = preg_replace('/<meta[^>]+charset[^>]*>/i', '', $html);
+    $doc->loadHTML('<?xml encoding="utf-8"?>' . $html, LIBXML_NONET | LIBXML_COMPACT);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prev);
+    $drop = ['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'link', 'meta', 'base', 'input', 'button', 'select', 'textarea',
+        'svg', 'math', 'audio', 'video', 'source', 'track', 'canvas', 'noscript', 'title', 'template', 'portal', 'dialog'];
+    foreach ($drop as $tag) {
+        $list = $doc->getElementsByTagName($tag);
+        for ($i = $list->length - 1; $i >= 0; $i--) { $n = $list->item($i); $n->parentNode?->removeChild($n); }
+    }
+    foreach (iterator_to_array($doc->getElementsByTagName('form')) as $f) {
+        while ($f->firstChild) $f->parentNode->insertBefore($f->firstChild, $f);
+        $f->parentNode->removeChild($f);
+    }
+    $xp = new DOMXPath($doc);
+    foreach ($xp->query('//*') as $el) {
+        /** @var DOMElement $el */
+        foreach (iterator_to_array($el->attributes) as $a) {
+            $name = strtolower($a->nodeName);
+            if (str_starts_with($name, 'on') || in_array($name, ['formaction', 'srcdoc', 'ping', 'srcset', 'dynsrc', 'lowsrc', 'action', 'background', 'poster', 'xmlns:xlink', 'data-src', 'data-blocked'], true)) $el->removeAttribute($a->nodeName);
+        }
+        $tag = strtolower($el->nodeName);
+        if ($el->hasAttribute('href')) {
+            $href = trim($el->getAttribute('href'));
+            if (!preg_match('#^(https?:|mailto:|tel:|\#)#i', $href)) $el->removeAttribute('href');
+        }
+        if ($tag === 'a') { $el->setAttribute('target', '_blank'); $el->setAttribute('rel', 'noopener noreferrer'); }
+        if ($tag === 'img') {
+            $src = trim($el->getAttribute('src'));
+            if (preg_match('/^cid:(.+)$/i', $src, $m)) {
+                $el->setAttribute('src', mail_view_url(['f' => $box, 'u' => $uid, 'cid' => rawurldecode($m[1])]));
+            } elseif (preg_match('#^https?://#i', $src)) {
+                $el->removeAttribute('src');
+                $el->setAttribute('data-src', mail_view_url(['px' => $src]));
+                $el->setAttribute('data-blocked', '1');
+            } elseif (!preg_match('#^data:image/(png|jpe?g|gif|webp);base64,#i', $src)) {
+                $el->removeAttribute('src');
+            }
+        }
+    }
+    $styles = '';
+    foreach (iterator_to_array($doc->getElementsByTagName('style')) as $st) {
+        $styles .= '<style>' . str_ireplace(['@import', '</style'], ['/* */', ''], $st->textContent) . '</style>';
+        $st->parentNode->removeChild($st);
+    }
+    $body = $doc->getElementsByTagName('body')->item(0);
+    $out = '';
+    if ($body) foreach ($body->childNodes as $c) $out .= $doc->saveHTML($c);
+    return [$out, $styles];
+}
+
+/**
+ * HTML de la fenêtre de rédaction → HTML d'e-mail : seules les mises en forme proposées (gras, italique, souligné, titre,
+ * listes, liens, citation) sont gardées, avec des styles en ligne lisibles dans toutes les messageries.
+ */
+function mail_compose_html(string $html): string
+{
+    $prev = libxml_use_internal_errors(true);
+    $doc = new DOMDocument();
+    $doc->loadHTML('<?xml encoding="utf-8"?><div id="root">' . $html . '</div>', LIBXML_NONET | LIBXML_COMPACT);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prev);
+    $root = $doc->getElementById('root');
+    if (!$root) return '';
+    $map = ['strong' => 'b', 'em' => 'i', 'h1' => 'h2'];
+    $style = [
+        'h2' => 'font-size:20px;line-height:1.3;font-weight:bold;margin:18px 0 8px',
+        'h3' => 'font-size:16px;line-height:1.35;font-weight:bold;margin:14px 0 6px',
+        'blockquote' => 'margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex;color:#555',
+        'p' => 'margin:0 0 10px',
+    ];
+    $allowed = ['b', 'i', 'u', 'h2', 'h3', 'p', 'div', 'br', 'ul', 'ol', 'li', 'blockquote', 'a'];
+    $walk = function (DOMNode $n) use (&$walk, $map, $style, $allowed): string {
+        $out = '';
+        foreach ($n->childNodes as $c) {
+            if ($c instanceof DOMText) { $out .= htmlspecialchars($c->nodeValue, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); continue; }
+            if (!$c instanceof DOMElement) continue;
+            $tag = strtolower($c->nodeName);
+            if (in_array($tag, ['script', 'style', 'head', 'title', 'iframe', 'object'], true)) continue;
+            $tag = $map[$tag] ?? $tag;
+            // Gras / italique posés par le navigateur en style (span style="font-weight:…")
+            if ($tag === 'span') {
+                $st = strtolower($c->getAttribute('style'));
+                $inner = $walk($c);
+                if (preg_match('/font-weight:\s*(bold|[6-9]00)/', $st)) $inner = "<b>$inner</b>";
+                if (str_contains($st, 'font-style: italic') || str_contains($st, 'font-style:italic')) $inner = "<i>$inner</i>";
+                $out .= $inner;
+                continue;
+            }
+            if (!in_array($tag, $allowed, true)) { $out .= $walk($c); continue; }
+            if ($tag === 'br') { $out .= '<br>'; continue; }
+            $attr = isset($style[$tag]) ? ' style="' . $style[$tag] . '"' : '';
+            if ($tag === 'a') {
+                $href = trim($c->getAttribute('href'));
+                if (!preg_match('#^(https?://|mailto:)#i', $href)) { $out .= $walk($c); continue; }
+                $attr = ' href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '" target="_blank"';
+            }
+            $out .= "<$tag$attr>" . $walk($c) . "</$tag>";
+        }
+        return $out;
+    };
+    return trim($walk($root));
 }

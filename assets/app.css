@@ -686,3 +686,17 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
   .msearch { width: 100%; }
 }
 @media (max-width: 760px) { .mail { height: auto; min-height: 0; } .mail > .card { max-height: 80vh; } .nav-item .nav-count { display: inline-block; } .mmsg-date { display: none; } }
+/* Mail : barre de mise en forme de la rédaction, nouveau mail */
+.mtools { display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--border-subtle); border-radius: var(--r-full); align-self: flex-start; background: var(--glass); }
+.mtools button { min-width: 32px; height: 28px; padding: 0 10px; border-radius: var(--r-full); color: var(--text-secondary); font: 500 13px/18px var(--font); }
+.mtools button:hover { color: var(--text-primary); background: var(--glass-strong); }
+.mtools button.on { background: var(--bg-inverse); color: var(--text-inverse); }
+.mtools-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--border-strong); }
+.mbody[contenteditable] { min-height: 300px; max-height: 52vh; overflow-y: auto; cursor: text; }
+.mbody h2 { font: 500 20px/28px var(--font); margin: 10px 0 6px; }
+.mbody blockquote { margin: 4px 0 0 4px; padding-left: 12px; border-left: 2px solid var(--border-strong); color: var(--text-secondary); }
+.mbody .msig-c, .mbody .caption { color: var(--text-secondary); }
+.nav-count.pulse { position: relative; animation: mpulse 1.6s ease-out 3; }
+.nav-count.pulse::after { content: ""; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bg-inverse); box-shadow: 0 0 0 2px var(--bg); }
+@keyframes mpulse { 0% { box-shadow: 0 0 0 0 rgba(199, 179, 160, .7); } 100% { box-shadow: 0 0 0 10px rgba(199, 179, 160, 0); } }
+@media (prefers-reduced-motion: reduce) { .nav-count.pulse { animation: none; } }

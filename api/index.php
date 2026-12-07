@@ -131,7 +131,7 @@ if ($route === 'data') {
     }
     unset($rows, $r);
     $data['settings'] = [];
-    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google', 'mail'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
+    foreach ($pdo->query('SELECT k, v FROM settings')->fetchAll() as $s) if (!in_array($s['k'], ['calendars', 'google', 'mail', 'mail_boxes'], true)) $data['settings'][$s['k']] = json_decode($s['v'], true);
     $data['google'] = g_public(); // sans secret ni jeton
     $data += docs_public($pdo); // espace personnel : jamais les numéros
     $data += props_public($pdo); // propositions : jamais les mots de passe
@@ -284,13 +284,16 @@ switch ($route) {
 
     case 'mail_folders':
         mail_release();
-        out(['folders' => mail_folders(), 'gmail' => mail_imap()->gmail]);
+        out(['folders' => mail_folders(true, !empty($in['fresh'])), 'gmail' => mail_imap()->gmail]);
+
+    case 'mail_boot':
+        out(mail_boot($in));
 
     case 'mail_list':
         out(mail_list($in));
 
     case 'mail_unread':
-        out(mail_unread());
+        out(mail_unread($in));
 
     case 'mail_thread':
         out(mail_thread($in));
