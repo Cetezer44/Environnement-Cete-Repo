@@ -755,16 +755,6 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .list-row > button.check { display: grid; height: 18px; }
 
 /* Raccourcis propale */
-.dprop-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding-top: 8px; }
-.dprop-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 16px; border-radius: var(--r-lg); background: var(--glass); border: 1px solid var(--border-subtle); color: var(--text-primary); transition: background .15s, border-color .15s; }
-.dprop-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
-.dprop-btn .round { width: 32px; height: 32px; color: var(--accent-line); }
-.dprop-btn .round .ic { width: 16px; height: 16px; }
-.dprop-btn.blank { border-style: dashed; border-color: var(--border-strong); }
-.dprop-btn.blank .round { color: var(--text-secondary); }
-.dprop-recent { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 16px; }
-.dprop-recent .overline { margin-right: 4px; color: var(--text-tertiary); }
-.dprop-recent a.badge:hover { color: var(--text-primary); }
 
 /* Aperçu de la boîte de réception */
 .dmailbox { display: flex; flex-direction: column; }
@@ -793,12 +783,10 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .dcal-foot { padding: 0 4px; }
 .dcal .empty { padding: 8px 4px; }
 
-@media (max-width: 1360px) { .dprop-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 1180px) {
   .dash { grid-template-columns: 1fr; }
   .dcal { position: static; height: 560px; }
 }
-@media (max-width: 760px) { .dprop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Infobulles des icônes (toute l'application) */
 .tip { position: fixed; z-index: 90; max-width: 240px; padding: 5px 10px; border-radius: 8px; background: #1b1b26; border: 1px solid var(--border-strong); color: var(--text-primary); font: 500 11px/16px var(--font); white-space: nowrap; pointer-events: none; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); opacity: 0; transform: translateY(3px); transition: opacity .12s, transform .12s; }

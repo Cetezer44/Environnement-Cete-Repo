@@ -203,7 +203,7 @@ function viewDashboard() {
   const pendingSync = !TIIME.ext() && D().settings.sync_request?.requestedAt;
   const syncLabel = S.tiimeBusy ? 'Lecture de Tiime…' : pendingSync ? 'Mise à jour demandée' : 'Mettre à jour les données Tiime';
   const head = topbar(`Bonjour ${S.user.name.split(' ')[0]}`, `${dateLabel} · ${k ? readingLabel(k.s) : 'aucune lecture Tiime pour le moment'}`,
-    `<button class="btn" data-act="sync" ${pendingSync || S.tiimeBusy ? 'disabled' : ''}>${syncLabel}</button>`);
+    `<button class="btn secondary" data-act="sync" ${pendingSync || S.tiimeBusy ? 'disabled' : ''}>${syncLabel}</button><button class="btn" data-act="pf-new">Nouvelle propale</button>`);
   let hero = `<section class="card hero grow"><p class="overline">Chiffre d'affaires HT</p>${empty("Les chiffres apparaîtront après la première lecture de Tiime.")}</section>`;
   let side = '';
   if (k) {
@@ -226,18 +226,10 @@ function viewDashboard() {
     return `<div class="list-row"><button class="check" role="checkbox" aria-checked="false" aria-label="Terminer « ${esc(t.title)} »" data-act="toggle-task" data-id="${t.id}">${icon('check')}</button>
       ${avatar(c)}<button class="stack" data-act="edit-task" data-id="${t.id}"><span class="label-m">${esc(t.title)}</span><span class="caption ${late ? 'late' : ''}">${esc(c?.name || '')} · ${t.due_date ? (late ? 'en retard, ' : 'échéance ') + dShort(t.due_date, false) : 'sans échéance'}</span></button>${b}</div>`;
   };
-  // Raccourcis propale : une prestation pré-cochée, puis les dernières propositions modifiées.
-  const SHORT = [['identite', 'Identité visuelle', 'pen'], ['webflow', 'Site Webflow', 'globe'], ['shopify', 'Site Shopify', 'wallet'], ['seo', 'Référencement', 'search']];
-  const props = [...(D().proposals || [])].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 3);
-  const propCard = `<section class="card dprop"><div class="card-head"><h2 class="h-s">Nouvelle propale</h2><a class="aside" href="#/propositions">Toutes les propales</a></div>
-    <div class="dprop-grid">${SHORT.map(([id, l, ic]) => `<button class="dprop-btn" data-act="pf-new" data-id="${id}"><span class="round">${icon(ic)}</span><span class="label-m">${l}</span></button>`).join('')}
-      <button class="dprop-btn blank" data-act="pf-new"><span class="round">${icon('plus')}</span><span class="label-m">Sur mesure</span></button></div>
-    ${props.length ? `<div class="dprop-recent"><span class="overline">Récentes</span>${props.map((p) => `<a href="#/propositions/${p.id}" class="badge ${p.status === 'published' ? 'info' : ''}">${esc(p.name)}</a>`).join('')}</div>` : ''}</section>`;
   const taskCard = `<section class="card grow"><div class="card-head"><h2 class="h-s">Tâches en cours</h2><a class="aside" href="#/projets">${open.length} tâche${open.length > 1 ? 's' : ''} · ouvrir le kanban</a></div>${tasks.map(taskRow).join('') || empty('Aucune tâche en cours.')}</section>`;
   return head + `<div class="dash">
     <div class="dash-main">
       <div class="row">${hero}${side}</div>
-      ${propCard}
       <div class="row">${taskCard}${MAIL.preview()}</div>
     </div>
     ${CAL.todayPanel()}
