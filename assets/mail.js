@@ -484,8 +484,7 @@ window.CeteMail = (() => {
         <span class="mmsg-tools">${tool('reply', 'Répondre', 'mail-reply', m.uid)}${tool('forward', 'Transférer', 'mail-forward', m.uid)}</span></header>
       <div class="mmsg-content">
       ${m.hasBody ? `<div class="mmsg-frame"><iframe title="Message de ${esc(who(m.from))}" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" ${open ? 'src' : 'data-src'}="${esc(src)}" data-uid="${m.uid}"></iframe></div>
-        <div class="mmsg-bar"><button class="mq" data-act="mail-quote" data-id="${m.uid}" hidden title="Afficher le message cité" aria-label="Afficher le message cité">${ic(I.more)}</button>
-          <span class="mimg" hidden>${ic(I.img)}<span class="caption">Images masquées.</span><button class="aside" data-act="mail-images" data-id="${m.uid}">Afficher</button><button class="aside" data-act="mail-trust" data-id="${m.uid}">Toujours pour ${esc(m.from.email)}</button></span></div>` : ''}
+        <div class="mmsg-bar"><button class="mq" data-act="mail-quote" data-id="${m.uid}" hidden title="Afficher le message cité" aria-label="Afficher le message cité">${ic(I.more)}</button></div>` : ''}
       ${atts ? `<div class="matts">${atts}</div>` : ''}
       ${m.unsubscribe && i === all.length - 1 ? `<p class="caption munsub"><a href="${esc(m.unsubscribe)}" target="_blank" rel="noopener noreferrer">Se désabonner</a></p>` : ''}
       </div>
@@ -598,9 +597,7 @@ window.CeteMail = (() => {
         const hasQuote = doc.querySelector('.gmail_quote, .gmail_extra, blockquote[type=cite], .q, #divRplyFwdMsg, .yahoo_quoted');
         const q = art.querySelector('.mq'); if (q) q.hidden = !hasQuote;
         const blocked = doc.querySelectorAll('img[data-blocked]').length;
-        const bi = art.querySelector('.mimg'); if (bi) bi.hidden = !blocked;
-        const from = M.thread?.messages.find((x) => x.uid === Number(fr.dataset.uid))?.from.email.toLowerCase();
-        if (blocked && from && (from === me() || trust().includes(from))) showImages(fr); // mes propres mails : images affichées
+        if (blocked) showImages(fr); // rendus mis en cache avant l'affichage automatique des images
         doc.addEventListener('click', (e) => {
           const a = e.target.closest('a[href^="mailto:"]');
           if (!a) return;
@@ -616,7 +613,6 @@ window.CeteMail = (() => {
     let doc;
     try { doc = fr.contentDocument; } catch { return; }
     doc?.querySelectorAll('img[data-blocked]').forEach((im) => { im.src = im.dataset.src; im.removeAttribute('data-blocked'); });
-    const bi = fr.closest('.mmsg')?.querySelector('.mimg'); if (bi) bi.hidden = true;
   }
   function trust() { try { return JSON.parse(localStorage.getItem('cete.mail.trust') || '[]'); } catch { return []; } }
 
@@ -1070,14 +1066,6 @@ window.CeteMail = (() => {
       const fr = document.querySelector(`iframe[data-uid="${id}"]`);
       const body = fr?.contentDocument?.body;
       if (body) { body.classList.toggle('hideq'); fr.style.height = Math.max(60, fr.contentDocument.documentElement.scrollHeight) + 'px'; }
-    },
-    'mail-images': (id) => { const fr = document.querySelector(`iframe[data-uid="${id}"]`); if (fr) showImages(fr); },
-    'mail-trust': (id) => {
-      const m = M.thread?.messages.find((x) => x.uid === Number(id));
-      if (!m) return;
-      try { const t = trust(); t.push(m.from.email.toLowerCase()); localStorage.setItem('cete.mail.trust', JSON.stringify([...new Set(t)].slice(-500))); } catch { /* stockage indisponible */ }
-      actions['mail-images'](id);
-      ctx.toast(`Images toujours affichées pour ${m.from.email}.`);
     },
     'mail-compose': () => compose(),
     'mail-reply': (id) => startReply(id, 'one'),

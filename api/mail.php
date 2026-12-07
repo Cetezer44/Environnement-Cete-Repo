@@ -1310,9 +1310,8 @@ function mail_view_html(string $html, string $box, int $uid): array
                 // Images de l'outil lui-même (signature) : servies directement, sans relais ni blocage.
                 $el->setAttribute('src', $own[2]);
             } elseif (preg_match('#^https?://#i', $src)) {
-                $el->removeAttribute('src');
-                $el->setAttribute('data-src', mail_view_url(['px' => $src]));
-                $el->setAttribute('data-blocked', '1');
+                // Images distantes affichées, relayées par le serveur : l'expéditeur ne voit ni l'adresse IP ni l'appareil.
+                $el->setAttribute('src', mail_view_url(['px' => $src]));
             } elseif (!preg_match('#^data:image/(png|jpe?g|gif|webp);base64,#i', $src)) {
                 $el->removeAttribute('src');
             }
