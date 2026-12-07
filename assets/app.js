@@ -652,7 +652,7 @@ function render() {
   const focusKey = document.activeElement?.dataset?.change;
   app.innerHTML = shell(VIEWS[route()]());
   applyDynamicStyles(app);
-  document.title = `${NAV.find((n) => n[0] === route())[1]} — Cété`;
+  document.title = route() === 'dashboard' ? 'Dashboard' : `${NAV.find((n) => n[0] === route())[1]} — Dashboard`;
   if (route() === 'calendrier') CAL.after(app);
   if (route() === 'perso') persoAfter(app);
   if (route() === 'propositions') PROPS.after(app);

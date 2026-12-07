@@ -1,6 +1,6 @@
 {
- "name": "Cété — Environnement",
- "short_name": "Cété",
+ "name": "Dashboard",
+ "short_name": "Dashboard",
  "description": "Chiffre d'affaires, comptabilité, clients et projets de Cété Studio.",
  "lang": "fr",
  "start_url": "/",
