@@ -942,6 +942,45 @@ function mail_action(array $in): array
     return ['ok' => true];
 }
 
+/**
+ * Suggestions de rangement : libellés déjà portés par les mails échangés avec ces adresses (Gmail uniquement),
+ * d'abord par adresse exacte, puis par domaine si l'adresse n'a pas d'historique (hors messageries grand public).
+ */
+const MAIL_PUBLIC_DOMAINS = '/^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|orange|free|sfr|laposte|wanadoo|proton|protonmail|aol|msn)\./i';
+function mail_move_suggest(array $in): array
+{
+    mail_release();
+    $im = mail_imap();
+    if (!$im->gmail) return ['labels' => []];
+    $all = mail_role_box('all');
+    if (!$all) return ['labels' => []];
+    $addrs = array_slice(array_values(array_unique(array_filter(array_map(fn($a) => strtolower(trim((string)$a)), (array)($in['addrs'] ?? [])),
+        fn($a) => (bool)preg_match('/^[^\s@"(){}]+@[a-z0-9.-]+\.[a-z]{2,}$/i', $a)))), 0, 4);
+    if (!$addrs) return ['labels' => []];
+    $mine = strtolower(mail_settings()['email'] ?? '');
+    $im->open($all);
+    $count = function (string $who) use ($im): array {
+        $uids = $im->search(['CHARSET UTF-8 X-GM-RAW ', new ImapLit("{from:$who to:$who cc:$who} has:userlabels")]);
+        $uids = array_slice($uids, -40);
+        $n = [];
+        foreach ($im->fetch(implode(',', $uids), 'UID X-GM-LABELS') as $r) {
+            foreach ((array)($r['X-GM-LABELS'] ?? []) as $l) { $l = (string)$l; if ($l !== '' && $l[0] !== '\\') $n[$l] = ($n[$l] ?? 0) + 1; }
+        }
+        return $n;
+    };
+    $out = [];
+    foreach ($addrs as $a) {
+        if ($a === $mine) continue;
+        $via = 'adresse';
+        $n = $count($a);
+        $dom = substr(strrchr($a, '@'), 1);
+        if (!$n && $dom && !preg_match(MAIL_PUBLIC_DOMAINS, $dom) && $dom !== substr(strrchr($mine, '@') ?: '@', 1)) { $n = $count($dom); $via = 'domaine'; }
+        foreach ($n as $l => $c) { $out[$l] ??= ['label' => $l, 'count' => 0, 'via' => $via]; $out[$l]['count'] += $c; if ($via === 'adresse') $out[$l]['via'] = 'adresse'; }
+    }
+    usort($out, fn($x, $y) => $y['count'] <=> $x['count']);
+    return ['labels' => array_slice(array_values($out), 0, 3)];
+}
+
 /** Nouveau libellé (dossier IMAP), éventuellement imbriqué sous un libellé existant. */
 function mail_label_create(array $in): array
 {

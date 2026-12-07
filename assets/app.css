@@ -814,3 +814,5 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mmove-h { padding: 8px 12px 4px; color: var(--text-tertiary); }
 .mmove-list .mf.sugg span { color: var(--text-primary); }
 .mmove-list .mf.sugg .ic { color: var(--accent-line); }
+.mmove-sugg { display: flex; flex-direction: column; gap: 2px; }
+.mmove-h .caption { text-transform: none; letter-spacing: 0; }

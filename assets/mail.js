@@ -933,9 +933,26 @@ window.CeteMail = (() => {
     const pool = [...(M.list || []), ...(M.thread?.messages || [])];
     return uids.map((u) => pool.find((m) => m.uid === u)).filter(Boolean);
   };
-  function moveSuggestions(msgs, list) {
+  // Adresses à interroger : l'expéditeur, ou les destinataires quand c'est moi qui ai écrit.
+  const suggestAddrs = (msgs) => [...new Set(msgs.flatMap((m) => {
+    const from = (m.from?.email || '').toLowerCase();
+    return from && from !== me() ? [from] : (m.to || []).map((a) => (a.email || '').toLowerCase());
+  }).filter(Boolean))].slice(0, 4);
+  const SUGG_CACHE = new Map();
+  function remoteSuggest(addrs) {
+    const key = addrs.join(',');
+    if (!key || !M.gmail) return Promise.resolve([]);
+    const hit = SUGG_CACHE.get(key);
+    if (hit && Date.now() - hit.at < 600000) return hit.p;
+    const p = ctx.api('mail_move_suggest', { addrs }).then((r) => r.labels || [], () => []);
+    SUGG_CACHE.set(key, { p, at: Date.now() });
+    return p;
+  }
+  function moveSuggestions(msgs, list, remote = []) {
     const labels = list.filter((f) => !f.role), score = new Map();
     const add = (id, pts, why) => { if (!list.some((f) => f.id === id)) return; const o = score.get(id) || { pts: 0, best: -1, why }; o.pts += pts; if (pts > o.best) { o.best = pts; o.why = why; } score.set(id, o); };
+    // Historique Gmail : libellés déjà portés par les échanges avec ces personnes.
+    remote.forEach((r) => add(r.label, 80 + Math.min(r.count, 20), `${r.count} mail${r.count > 1 ? 's' : ''} ${r.via === 'adresse' ? 'avec cette personne' : 'de ce domaine'} déjà rangé${r.count > 1 ? 's' : ''} ici`));
     const mem = moveMem();
     msgs.forEach((m) => {
       const [e, d] = senderKeys(m);
@@ -960,21 +977,31 @@ window.CeteMail = (() => {
     const n = uids.length;
     const msgs = movedMsgs(uids);
     const sugg = moveSuggestions(msgs, list);
+    const suggBox = (sg, waiting) => (sg.length || waiting ? `<p class="overline mmove-h">Suggestions${waiting ? ' <span class="caption" data-sugg-wait>· recherche dans Gmail…</span>' : ''}</p>${sg.map(({ f, why }) => opt(f, why)).join('')}<p class="overline mmove-h">Tous les dossiers</p>` : '');
     const opt = (f, why) => `<button type="button" role="option" class="mf sugg" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.path.split(f.delim).join(' › '))}</span><em class="caption">${esc(why)}</em></button>`;
     root.innerHTML = `<div class="modal-back"><div class="card modal mmove" role="dialog" aria-modal="true" aria-label="Déplacer vers">
       <div class="card-head"><h2 class="h-m">Déplacer vers</h2><span class="caption">${n} message${n > 1 ? 's' : ''}</span></div>
       <input class="input" type="search" placeholder="Rechercher un dossier" aria-label="Rechercher un dossier" data-move-q>
-      <div class="mmove-list" role="listbox" aria-label="Dossiers">${sugg.length ? `<p class="overline mmove-h" data-sugg-h>Suggestions</p>${sugg.map(({ f, why }) => opt(f, why)).join('')}<p class="overline mmove-h" data-sugg-h>Tous les dossiers</p>` : ''}${list.map((f) => `<button type="button" role="option" class="mf" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${f.depth ? `<em class="caption">${esc(f.path.split(f.delim).slice(0, -1).join(' › '))}</em>` : ''}</button>`).join('') || '<p class="empty">Aucun autre dossier.</p>'}</div>
+      <div class="mmove-list" role="listbox" aria-label="Dossiers"><div class="mmove-sugg" data-sugg-box>${suggBox(sugg, M.gmail)}</div>${list.map((f) => `<button type="button" role="option" class="mf" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${f.depth ? `<em class="caption">${esc(f.path.split(f.delim).slice(0, -1).join(' › '))}</em>` : ''}</button>`).join('') || '<p class="empty">Aucun autre dossier.</p>'}</div>
       <div class="acts"><button type="button" class="btn secondary small left" data-new-label>${ctx.icon('plus')}Nouveau libellé</button><button type="button" class="btn ghost" data-close>Annuler</button></div></div></div>`;
     ctx.applyDynamicStyles(root);
     const close = () => { root.innerHTML = ''; };
     const q = root.querySelector('[data-move-q]');
     // Nouveau libellé depuis cette fenêtre : les messages y sont déplacés dès sa création.
     root.querySelector('[data-new-label]').onclick = () => { const t = q.value.trim(); close(); labelModal(t, async (id) => { if (multi) M.checked.clear(); rememberMove(msgs, id); await listAct('move', uids, { label: id }); }); };
-    const visible = () => [...root.querySelectorAll('.mmove-list [role=option]')].filter((b) => !b.hidden);
+    const visible = () => [...root.querySelectorAll('.mmove-list [role=option]')].filter((b) => !b.hidden && !b.closest('[hidden]'));
     const go = ctx_guard(async (b) => { close(); if (multi) M.checked.clear(); rememberMove(msgs, b.dataset.label); await listAct('move', uids, { label: b.dataset.label }); });
-    q.addEventListener('input', () => { const t = fold(q.value).trim(); root.querySelectorAll('.mmove-list [role=option]').forEach((b) => { b.hidden = !!t && (b.classList.contains('sugg') || !b.dataset.search.includes(t)); }); root.querySelectorAll('[data-sugg-h]').forEach((h) => { h.hidden = !!t; }); });
+    q.addEventListener('input', () => { const t = fold(q.value).trim(); root.querySelectorAll('.mmove-list [role=option]').forEach((b) => { b.hidden = !!t && !b.dataset.search.includes(t); }); root.querySelector('[data-sugg-box]').hidden = !!t; });
     root.querySelector('.mmove-list').addEventListener('click', (e) => { const b = e.target.closest('[role=option]'); if (b) go(b); });
+    // Les suggestions tirées de l'historique Gmail arrivent ensuite et complètent les premières.
+    const box = root.querySelector('[data-sugg-box]');
+    if (M.gmail) remoteSuggest(suggestAddrs(msgs)).then((remote) => {
+      if (!box.isConnected) return;
+      const focused = document.activeElement === q;
+      box.innerHTML = suggBox(moveSuggestions(msgs, list, remote), false);
+      box.hidden = !!fold(q.value).trim();
+      if (focused) q.focus();
+    });
     root.querySelector('[data-close]').onclick = close;
     root.querySelector('.modal-back').addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(); });
     root.querySelector('.modal').addEventListener('keydown', (e) => {

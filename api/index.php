@@ -286,6 +286,9 @@ switch ($route) {
         mail_release();
         out(['folders' => mail_folders(true, !empty($in['fresh'])), 'gmail' => mail_imap()->gmail]);
 
+    case 'mail_move_suggest':
+        out(mail_move_suggest($in));
+
     case 'mail_label_create':
         out(mail_label_create($in));
 
