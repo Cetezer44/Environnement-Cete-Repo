@@ -959,25 +959,63 @@ window.CeteMail = (() => {
       } });
   }
 
+  // Suggestions de « Déplacer vers » : où ont déjà été rangés les mails de cet expéditeur (mémoire locale),
+  // le libellé qui porte le nom du client relié, puis un libellé dont le nom figure dans l'expéditeur ou l'objet.
+  const MOVE_MEM = 'cete.mail.moves';
+  const moveMem = () => { try { return JSON.parse(localStorage.getItem(MOVE_MEM) || '{}'); } catch { return {}; } };
+  const senderKeys = (m) => { const e = (m?.from?.email || '').toLowerCase(); return e ? [e, '@' + e.split('@')[1]] : []; };
+  const PUBLIC_MAIL = /@(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|orange|free|sfr|laposte|wanadoo)\./;
+  function rememberMove(msgs, label) {
+    const mem = moveMem();
+    msgs.forEach((m) => senderKeys(m).forEach((k) => { if (!(k.startsWith('@') && PUBLIC_MAIL.test(k))) mem[k] = { label, at: Date.now() }; }));
+    const keep = Object.entries(mem).sort((a, b) => b[1].at - a[1].at).slice(0, 400);
+    try { localStorage.setItem(MOVE_MEM, JSON.stringify(Object.fromEntries(keep))); } catch { /* stockage indisponible */ }
+  }
+  const movedMsgs = (uids) => {
+    const pool = [...(M.list || []), ...(M.thread?.messages || [])];
+    return uids.map((u) => pool.find((m) => m.uid === u)).filter(Boolean);
+  };
+  function moveSuggestions(msgs, list) {
+    const labels = list.filter((f) => !f.role), score = new Map();
+    const add = (id, pts, why) => { if (!list.some((f) => f.id === id)) return; const o = score.get(id) || { pts: 0, best: -1, why }; o.pts += pts; if (pts > o.best) { o.best = pts; o.why = why; } score.set(id, o); };
+    const mem = moveMem();
+    msgs.forEach((m) => {
+      const [e, d] = senderKeys(m);
+      if (e && mem[e]) add(mem[e].label, 100, 'déjà utilisé pour cet expéditeur');
+      else if (d && mem[d]) add(mem[d].label, 60, 'déjà utilisé pour ce domaine');
+      const c = clientOf(people(m));
+      if (c) {
+        const cn = fold(c.name).replace(/[^a-z0-9]+/g, ' ').trim();
+        labels.forEach((f) => { const ln = fold(f.name.split(f.delim).pop()).replace(/[^a-z0-9]+/g, ' ').trim(); if (ln.length > 1 && (cn.includes(ln) || ln.includes(cn))) add(f.id, 50, `client ${c.name}`); });
+      }
+      const hay = fold(`${m.from?.name || ''} ${m.from?.email || ''} ${m.subject || ''}`);
+      labels.forEach((f) => { const ln = fold(f.name.split(f.delim).pop()).trim(); if (ln.length > 2 && hay.includes(ln)) add(f.id, 20, 'nom trouvé dans le mail'); });
+    });
+    return [...score.entries()].sort((a, b) => b[1].pts - a[1].pts).slice(0, 3).map(([id, o]) => ({ f: list.find((x) => x.id === id), why: o.why }));
+  }
+
   // Fenêtre « Déplacer vers » : tous les dossiers et libellés, avec recherche (↑ ↓ Entrée).
   function moveModal(uids, multi = M.checked.size > 0) {
     const from = M.listFolder || M.folder;
     const list = (M.folders || []).filter((f) => !['all', 'drafts', 'sent', 'important', 'flagged'].includes(f.role) && f.id !== from);
     const root = document.getElementById('modal-root');
     const n = uids.length;
+    const msgs = movedMsgs(uids);
+    const sugg = moveSuggestions(msgs, list);
+    const opt = (f, why) => `<button type="button" role="option" class="mf sugg" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.path.split(f.delim).join(' › '))}</span><em class="caption">${esc(why)}</em></button>`;
     root.innerHTML = `<div class="modal-back"><div class="card modal mmove" role="dialog" aria-modal="true" aria-label="Déplacer vers">
       <div class="card-head"><h2 class="h-m">Déplacer vers</h2><span class="caption">${n} message${n > 1 ? 's' : ''}</span></div>
       <input class="input" type="search" placeholder="Rechercher un dossier" aria-label="Rechercher un dossier" data-move-q>
-      <div class="mmove-list" role="listbox" aria-label="Dossiers">${list.map((f) => `<button type="button" role="option" class="mf" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${f.depth ? `<em class="caption">${esc(f.path.split(f.delim).slice(0, -1).join(' › '))}</em>` : ''}</button>`).join('') || '<p class="empty">Aucun autre dossier.</p>'}</div>
+      <div class="mmove-list" role="listbox" aria-label="Dossiers">${sugg.length ? `<p class="overline mmove-h" data-sugg-h>Suggestions</p>${sugg.map(({ f, why }) => opt(f, why)).join('')}<p class="overline mmove-h" data-sugg-h>Tous les dossiers</p>` : ''}${list.map((f) => `<button type="button" role="option" class="mf" data-label="${esc(f.id)}" data-search="${esc(fold(f.path + ' ' + f.name))}" data-css="--d:${Math.min(f.depth || 0, 4)}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.name.split(f.delim).pop())}</span>${f.depth ? `<em class="caption">${esc(f.path.split(f.delim).slice(0, -1).join(' › '))}</em>` : ''}</button>`).join('') || '<p class="empty">Aucun autre dossier.</p>'}</div>
       <div class="acts"><button type="button" class="btn secondary small left" data-new-label>${ctx.icon('plus')}Nouveau libellé</button><button type="button" class="btn ghost" data-close>Annuler</button></div></div></div>`;
     ctx.applyDynamicStyles(root);
     const close = () => { root.innerHTML = ''; };
     const q = root.querySelector('[data-move-q]');
     // Nouveau libellé depuis cette fenêtre : les messages y sont déplacés dès sa création.
-    root.querySelector('[data-new-label]').onclick = () => { const t = q.value.trim(); close(); labelModal(t, async (id) => { if (multi) M.checked.clear(); await listAct('move', uids, { label: id }); }); };
+    root.querySelector('[data-new-label]').onclick = () => { const t = q.value.trim(); close(); labelModal(t, async (id) => { if (multi) M.checked.clear(); rememberMove(msgs, id); await listAct('move', uids, { label: id }); }); };
     const visible = () => [...root.querySelectorAll('.mmove-list [role=option]')].filter((b) => !b.hidden);
-    const go = ctx_guard(async (b) => { close(); if (multi) M.checked.clear(); await listAct('move', uids, { label: b.dataset.label }); });
-    q.addEventListener('input', () => { const t = fold(q.value).trim(); root.querySelectorAll('.mmove-list [role=option]').forEach((b) => { b.hidden = !!t && !b.dataset.search.includes(t); }); });
+    const go = ctx_guard(async (b) => { close(); if (multi) M.checked.clear(); rememberMove(msgs, b.dataset.label); await listAct('move', uids, { label: b.dataset.label }); });
+    q.addEventListener('input', () => { const t = fold(q.value).trim(); root.querySelectorAll('.mmove-list [role=option]').forEach((b) => { b.hidden = !!t && (b.classList.contains('sugg') || !b.dataset.search.includes(t)); }); root.querySelectorAll('[data-sugg-h]').forEach((h) => { h.hidden = !!t; }); });
     root.querySelector('.mmove-list').addEventListener('click', (e) => { const b = e.target.closest('[role=option]'); if (b) go(b); });
     root.querySelector('[data-close]').onclick = close;
     root.querySelector('.modal-back').addEventListener('mousedown', (e) => { if (e.target.classList.contains('modal-back')) close(); });

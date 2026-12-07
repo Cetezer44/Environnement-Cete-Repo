@@ -811,3 +811,6 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mf-add { width: 26px; height: 26px; margin-top: 10px; }
 .mf-add .ic { width: 16px; height: 16px; }
 .mmove .acts .btn .ic { width: 16px; height: 16px; }
+.mmove-h { padding: 8px 12px 4px; color: var(--text-tertiary); }
+.mmove-list .mf.sugg span { color: var(--text-primary); }
+.mmove-list .mf.sugg .ic { color: var(--accent-line); }
