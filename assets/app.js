@@ -200,9 +200,10 @@ function viewDashboard() {
   const k = metrics();
   const d = new Date();
   const dateLabel = cap(d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
-  const pendingSync = D().settings.sync_request?.requestedAt;
+  const pendingSync = !TIIME.ext() && D().settings.sync_request?.requestedAt;
+  const syncLabel = S.tiimeBusy ? 'Lecture de Tiime…' : pendingSync ? 'Mise à jour demandée' : 'Mettre à jour les données Tiime';
   const head = topbar(`Bonjour ${S.user.name.split(' ')[0]}`, `${dateLabel} · ${k ? readingLabel(k.s) : 'aucune lecture Tiime pour le moment'}`,
-    `<button class="btn secondary" data-act="sync" ${pendingSync ? 'disabled' : ''}>${pendingSync ? 'Mise à jour demandée' : 'Mettre à jour depuis Tiime'}</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`);
+    `<button class="btn secondary" data-act="sync" ${pendingSync || S.tiimeBusy ? 'disabled' : ''}>${syncLabel}</button><button class="btn" data-act="new-invoice">Nouvelle facture</button>`);
   let hero = `<section class="card hero grow"><p class="overline">Chiffre d'affaires HT</p>${empty("Les chiffres apparaîtront après la première lecture de Tiime.")}</section>`;
   let side = '';
   if (k) {
@@ -840,12 +841,42 @@ async function pickLogo(id) {
   await save('clients', { id, logo: dataUrl });
 }
 
+// ---------- Extension Chrome « Dashboard — Tiime » ----------
+// L'extension (tools/tiime-extension) lit Tiime dans un onglet de fond et renvoie la lecture ici ; la page l'enregistre avec la session.
+const TIIME = {
+  ext: () => !!document.documentElement.dataset.ceteTiime,
+  read: () => new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const timer = setTimeout(() => { window.removeEventListener('cete:tiime-result', on); resolve({ error: 'Tiime ne répond pas (délai dépassé). Réessaie dans un instant.' }); }, 120000);
+    function on(e) {
+      let r; try { r = JSON.parse(e.detail); } catch { return; }
+      if (r.id !== id) return;
+      clearTimeout(timer); window.removeEventListener('cete:tiime-result', on); resolve(r);
+    }
+    window.addEventListener('cete:tiime-result', on);
+    window.dispatchEvent(new CustomEvent('cete:tiime-request', { detail: id }));
+  }),
+};
+
 // ---------- Actions ----------
 const byId = (list, id) => D()[list].find((x) => x.id === Number(id));
 const ACTIONS = {
   logout: async () => { await api('logout', {}); MAIL.clearStore(); S.user = null; S.data = null; boot(); },
   forgot: () => { $('#login-sub').textContent = 'Le mot de passe se change dans Configuration une fois connecté. S\'il est perdu, il faut réinitialiser le compte depuis l\'hébergement (voir README).'; },
-  sync: async () => { await api('sync_request', {}); await reload(); toast('Demande enregistrée. Claude relit Tiime au prochain passage de la tâche planifiée, puis les chiffres se mettent à jour ici.'); },
+  sync: async () => {
+    if (!TIIME.ext()) { await api('sync_request', {}); await reload(); toast('Demande enregistrée. Claude relit Tiime au prochain passage de la tâche planifiée, puis les chiffres se mettent à jour ici.'); return; }
+    if (S.tiimeBusy) return;
+    S.tiimeBusy = true; render();
+    try {
+      const r = await TIIME.read();
+      if (r.error) { toast(r.error, true); return; }
+      const res = await api('sync', r.payload);
+      const st = res.stats || {};
+      const extra = st.tasks_created ? ` · ${st.tasks_created} tâche${st.tasks_created > 1 ? 's' : ''} créée${st.tasks_created > 1 ? 's' : ''} dans Projets` : '';
+      toast(`Données Tiime à jour : ${st.invoices || 0} factures, ${st.drafts || 0} brouillon${(st.drafts || 0) > 1 ? 's' : ''}${extra}.`);
+    } catch (e) { toast(e.message || 'La lecture de Tiime a échoué.', true); }
+    finally { S.tiimeBusy = false; await reload(); }
+  },
   'new-invoice': (id) => invoiceModal(null, Number(id) || null),
   'edit-invoice': (id) => invoiceModal(byId('invoices', id)),
   'toggle-opt': (id) => { const o = byId('optimisations', id); return save('optimisations', { id: o.id, done: o.done ? 0 : 1 }); },

@@ -37,7 +37,7 @@ await window.ceteSync({
 });
 ```
 
-Le bouton « Mettre à jour depuis Tiime » enregistre une demande, lisible avec `window.ceteSyncRequested()`.
+Le bouton « Mettre à jour les données Tiime » passe par l'extension Chrome `tools/tiime-extension` quand elle est installée : lecture immédiate de Tiime dans un onglet de fond, puis enregistrement (voir son README). Sans l'extension, il enregistre une demande pour la tâche planifiée, lisible avec `window.ceteSyncRequested()`.
 Statuts de facture : `brouillon`, `a_facturer`, `envoyee`, `payee`, `annulee`.
 
 ## Coffre d'accès
