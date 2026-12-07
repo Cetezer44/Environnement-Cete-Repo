@@ -367,10 +367,11 @@ window.CeteMail = (() => {
     const c = M.clientFilter ? ctx.clientById(M.clientFilter) : null;
     const title = c ? `Échanges avec ${c.name}` : M.q ? `Recherche` : f?.name || M.folder;
     const nSel = M.checked.size;
-    const bulk = nSel ? `<div class="mbulk"><span class="label-s">${nSel} sélectionné${nSel > 1 ? 's' : ''}</span>
+    const allSel = (M.list || []).length > 0 && M.list.every((m) => M.checked.has(m.uid));
+    const bulk = nSel ? `<div class="mbulk"><button class="check" role="checkbox" aria-checked="${allSel}" data-act="mail-check-all" aria-label="${allSel ? 'Tout désélectionner' : 'Tout sélectionner'}" title="${allSel ? 'Tout désélectionner' : 'Tout sélectionner'}">${ctx.icon('check')}</button>
+        <span class="label-s">${nSel} sélectionné${nSel > 1 ? 's' : ''}</span><button class="aside" data-act="mail-check-all">${allSel ? 'Tout désélectionner' : 'Tout sélectionner'}</button>
         ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
-        <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button>
-        <button class="btn ghost small" data-act="mail-uncheck">Annuler</button></div>` : '';
+        <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button></div>` : '';
     // Écrans étroits : la colonne des dossiers devient une liste déroulante.
     const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
       ${mailClients().map((x) => `<option value="c:${x.id}" ${M.clientFilter === x.id ? 'selected' : ''}>Client · ${esc(x.name)}</option>`).join('')}</select>` : '';
@@ -886,6 +887,8 @@ window.CeteMail = (() => {
     'mail-close': () => { M.open = null; M.thread = null; paintList(); paintReader(); },
     'mail-check': (id) => { const u = listUids(id); const all = u.every((x) => M.checked.has(x)); u.forEach((x) => (all ? M.checked.delete(x) : M.checked.add(x))); paintList(); },
     'mail-uncheck': () => { M.checked.clear(); paintList(); },
+    // Tous les messages affichés (pages déjà chargées comprises).
+    'mail-check-all': () => { const all = (M.list || []).every((m) => M.checked.has(m.uid)); if (all) M.checked.clear(); else (M.list || []).forEach((m) => M.checked.add(m.uid)); paintList(); },
     'mail-bulk': async (op) => { const uids = [...M.checked]; M.checked.clear(); await listAct(op, uids); },
     'mail-toggle-read': async (id) => { const g = grouped().find((x) => x.uid === Number(id)); if (g) await listAct(g.seen ? 'unread' : 'read', g.uids); },
     'mail-star': async (id) => {
