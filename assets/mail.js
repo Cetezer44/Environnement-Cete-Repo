@@ -330,6 +330,48 @@ window.CeteMail = (() => {
   }
   setInterval(pollUnread, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pollUnread(); });
+  // Infobulles : au survol (ou au clavier) d'une icône de la page Mail ou de la fenêtre de rédaction, son action s'affiche.
+  // Le texte vient du title / aria-label de l'icône ; le title est mis de côté pour éviter la bulle native en double.
+  const TIP_SCOPE = '.mail, .mcompose, .mctx';
+  const TIP_ICONS = '.icon-btn, .mtog, .mstar, .check, .mx, [data-fmt], .mmsg-fold';
+  let tipEl = null, tipFor = null, tipT = null;
+  const tipTarget = (node) => {
+    const el = node?.closest?.('button, a, [role="checkbox"]');
+    if (!el || !el.closest(TIP_SCOPE)) return null;
+    const label = el.dataset.tip || el.getAttribute('title') || el.getAttribute('aria-label');
+    if (!label) return null;
+    return el.matches(TIP_ICONS) || !el.textContent.trim() ? el : null;
+  };
+  function tipShow(el) {
+    if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title'); }
+    const label = el.dataset.tip || el.getAttribute('aria-label');
+    if (!label || !el.isConnected) return;
+    if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'mtip'; tipEl.setAttribute('role', 'tooltip'); document.body.appendChild(tipEl); }
+    tipEl.textContent = label;
+    tipEl.classList.remove('on', 'below');
+    const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    const below = r.top - h - 8 < 4;
+    tipEl.classList.toggle('below', below);
+    tipEl.style.left = `${Math.round(Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2)))}px`;
+    tipEl.style.top = `${Math.round(below ? r.bottom + 8 : r.top - h - 8)}px`;
+    requestAnimationFrame(() => tipEl?.classList.add('on'));
+  }
+  function tipHide() { clearTimeout(tipT); tipFor = null; tipEl?.classList.remove('on'); }
+  document.addEventListener('mouseover', (e) => {
+    const el = tipTarget(e.target);
+    if (el === tipFor) return;
+    tipHide();
+    if (!el) return;
+    tipFor = el;
+    if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title'); }
+    tipT = setTimeout(() => { if (tipFor === el) tipShow(el); }, 350);
+  });
+  document.addEventListener('focusin', (e) => { const el = tipTarget(e.target); if (el && el.matches(':focus-visible')) { tipFor = el; tipShow(el); } });
+  document.addEventListener('focusout', tipHide);
+  document.addEventListener('mousedown', tipHide, true);
+  document.addEventListener('scroll', tipHide, true);
+  window.addEventListener('hashchange', tipHide);
+
   // Survol d'une ligne pendant 150 ms : la conversation est préparée.
   let hoverT = null;
   document.addEventListener('mouseover', (e) => {
