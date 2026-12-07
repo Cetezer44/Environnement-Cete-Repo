@@ -322,6 +322,9 @@ window.CeteMail = (() => {
     M.polling = true;
     try {
       const got = news(await ctx.api('mail_unread', { since: M.uidnext }));
+      if (document.getElementById('dash-mail')) {
+        if (got) { const h = M.cache.get(inboxKey()); if (h) h.at = 0; refreshPreview(); } else paintPart('#dash-mail', previewBody());
+      }
       if (got && ctx.route() === 'mail' && !M.q && !M.clientFilter && M.page === 0 && folderRole(M.folder) === 'inbox') loadList(false, true);
     } catch { /* hors ligne : on réessaiera */ } finally { M.polling = false; }
   }
@@ -616,6 +619,46 @@ window.CeteMail = (() => {
   }
   function trust() { try { return JSON.parse(localStorage.getItem('cete.mail.trust') || '[]'); } catch { return []; } }
 
+  // ---------- Aperçu de la boîte de réception (Dashboard) ----------
+  const inboxKey = () => JSON.stringify({ folder: 'INBOX', page: 0, q: '', cat: M.cat });
+  function previewBody(n = 6) {
+    const hit = M.cache.get(inboxKey());
+    const head = `<div class="card-head"><h2 class="h-s">Boîte de réception</h2><a class="aside" href="#/mail">${M.unread ? `${M.unread} non lu${M.unread > 1 ? 's' : ''} · ` : ''}Ouvrir Mail</a></div>`;
+    if (!hit) return head + `<p class="empty">${M.previewError ? esc(M.previewError) : 'Chargement des derniers mails…'}</p>`;
+    const rows = [], threads = new Set();
+    for (const m of hit.messages || []) {
+      if (m.thread && threads.has(m.thread)) continue;
+      if (m.thread) threads.add(m.thread);
+      rows.push(m);
+      if (rows.length >= n) break;
+    }
+    if (!rows.length) return head + ctx.empty('Boîte de réception vide.');
+    return head + rows.map((m) => {
+      const c = clientOf(people(m));
+      return `<a class="list-row dmail ${m.seen ? '' : 'unread'}" href="#/mail?open=${m.uid}">${personAvatar(m.from, c)}
+        <span class="stack"><span class="dmail-top"><span class="label-m">${esc(who(m.from) || '(expéditeur inconnu)')}</span><span class="caption">${esc(when(m.date))}</span></span>
+        <span class="dmail-subj">${esc(m.subject || '(sans objet)')}</span>${m.snippet ? `<span class="caption dmail-snip">${esc(m.snippet)}</span>` : ''}</span></a>`;
+    }).join('');
+  }
+  // Relecture si la copie a plus d'une minute ; l'aperçu se redessine seul, sans recharger la page.
+  function refreshPreview() {
+    const key = inboxKey(), hit = M.cache.get(key);
+    if ((hit && Date.now() - hit.at <= 60000) || M.previewing) return;
+    M.previewing = true; M.previewError = '';
+    ctx.api('mail_list', { folder: 'INBOX', page: 0, q: '', cat: M.cat })
+      .then((r) => { setCache(key, r); }, (e) => { M.previewError = e.message; })
+      .finally(() => { M.previewing = false; if (ctx.route() === 'dashboard') paintPart('#dash-mail', previewBody()); });
+  }
+  function preview() {
+    if (!conf().configured) {
+      return `<section class="card grow dmailbox"><div class="card-head"><h2 class="h-s">Boîte de réception</h2></div><p class="empty">Connecte la boîte Gmail pour voir les derniers mails ici.</p>
+        <div><a class="btn secondary small" href="#/configuration" data-act="mail-goconf">Configurer la messagerie</a></div></section>`;
+    }
+    loadStore();
+    refreshPreview();
+    return `<section class="card grow dmailbox" id="dash-mail" aria-label="Boîte de réception">${previewBody()}</section>`;
+  }
+
   function hashParams() {
     const m = /\?(.*)$/.exec(location.hash);
     if (!m) return;
@@ -623,6 +666,12 @@ window.CeteMail = (() => {
     history.replaceState(null, '', '#/mail');
     if (p.get('client')) { M.clientFilter = Number(p.get('client')); M.q = ''; M.list = null; M.open = null; }
     if (p.get('to')) setTimeout(() => compose({ to: p.get('to') }), 0);
+    // Depuis l'aperçu du Dashboard : boîte de réception, message ouvert.
+    if (p.get('open')) {
+      const uid = Number(p.get('open'));
+      M.folder = 'INBOX'; M.clientFilter = 0; M.q = ''; M.page = 0; M.list = null; M.open = { folder: 'INBOX', uid };
+      setTimeout(() => openThread(uid, 'INBOX'), 0);
+    }
   }
 
   // ---------- Rédaction ----------
@@ -1169,5 +1218,5 @@ window.CeteMail = (() => {
     badge();
   }
 
-  return { init: (c) => { ctx = c; }, clearStore, view, after, tick, actions, configSection, compose };
+  return { init: (c) => { ctx = c; }, clearStore, view, after, tick, actions, configSection, compose, preview };
 })();

@@ -291,12 +291,12 @@ window.CeteProposals = (() => {
   }
 
   // ---------- Fenêtres ----------
-  function newModal() {
+  function newModal(preset) {
     ctx.modal({ title: 'Nouvelle proposition', submit: 'Créer la page',
       fields: [{ name: 'name', label: 'Nom du prospect', required: true, wide: true, placeholder: 'Tissus du Renard' },
         ...SERVICES.map(([k, l]) => ({ name: 's_' + k, label: l, type: 'checkbox' })),
         { name: 'client_id', label: 'Relier à un client existant (facultatif)', type: 'select', options: ctx.D().clients.map((c) => [c.id, c.name]), placeholder: 'Aucun, nouveau prospect', wide: true }],
-      values: { s_webflow: true, s_seo: true },
+      values: preset && SVC[preset] ? { ['s_' + preset]: true } : { s_webflow: true, s_seo: true },
       note: 'Les sections sont pré-remplies selon les prestations cochées (textes des pages projets clients de cete.studio) : il reste à ajuster, chiffrer le devis et ajouter couverture et logo.',
       onSubmit: async (v) => {
         const services = SERVICES.map(([k]) => k).filter((k) => v['s_' + k]);
@@ -319,7 +319,7 @@ window.CeteProposals = (() => {
   const move = (arr, i, dir) => { const j = i + dir; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
   const path = { block: (c) => c.blocks, phase: (c) => c.planning.phases, line: (c) => c.devis.lines };
   const actions = {
-    'pf-new': () => newModal(),
+    'pf-new': (id) => newModal(id),
     'pf-settings': () => settingsModal(),
     'pf-copy-link': async (id) => { const p = byId(id); await navigator.clipboard.writeText(pubUrl(p)); ctx.toast('Lien copié.'); },
     'pf-scroll': (id, el) => { document.querySelectorAll('.pf-editor .subnav a').forEach((a) => a.classList.toggle('on', a === el)); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },

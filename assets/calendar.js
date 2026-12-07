@@ -62,7 +62,7 @@ window.CeteCalendar = (() => {
   const gcals = () => (ctx.D().google?.connected ? ctx.D().google.calendars : []) || [];
   const allCals = () => gcals().filter((c) => c.on).map((c) => ({ ...c, id: 'g:' + c.id }));
   const writable = () => gcals().filter((c) => c.writable);
-  const calOf = (e) => allCals().find((c) => c.id === e.cal) || { name: '', color: '#8fa98b' };
+  const calOf = (e) => allCals().find((c) => c.id === e.cal) || { name: '', color: '#93b4f5' };
   const color = (e) => calOf(e).color;
 
   // Lien de création dans Google Agenda, créneau d'une heure prérempli.
@@ -187,7 +187,7 @@ window.CeteCalendar = (() => {
 
   function detail(id) {
     const { esc, icon } = ctx;
-    const e = (events() || []).find((x) => x.id === id);
+    const e = [...(events() || []), ...(T.list || [])].find((x) => x.id === id);
     if (!e) return;
     const c = calOf(e);
     const when = e.allDay
@@ -256,7 +256,11 @@ window.CeteCalendar = (() => {
         await refreshNow(guests ? 'Événement supprimé, invités prévenus.' : 'Événement supprimé.');
       }) });
   }
-  async function refreshNow(msg) { st.cache = {}; await load(); if (msg) ctx.toast(msg); }
+  async function refreshNow(msg) {
+    st.cache = {}; T.day = null;
+    if (ctx.route() === 'dashboard') { ctx.render(); if (msg) ctx.toast(msg); return; }
+    await load(); if (msg) ctx.toast(msg);
+  }
 
   // Cliquer-glisser sur une zone vide : sélectionne un créneau (au quart d'heure) puis ouvre « Nouvel événement ».
   function selectSlot(pe, col) {
@@ -334,6 +338,62 @@ window.CeteCalendar = (() => {
     sc.addEventListener('click', (ce) => { if (suppressClick) { ce.stopPropagation(); ce.preventDefault(); } }, true);
   }
 
+  // ---------- Dashboard : la journée en cours sur une colonne ----------
+  const TH = 44; // hauteur d'une heure dans la colonne du Dashboard (px)
+  const T = { day: null, list: null, loading: false, error: '' };
+  async function loadToday(day) {
+    T.day = day; T.loading = true;
+    try {
+      const r = await ctx.api('calendar', { from: day, to: add(day, 1) });
+      if (T.day !== day) return;
+      T.list = r.events; T.error = r.errors?.length ? `Lecture impossible : ${r.errors.join(', ')}.` : '';
+    } catch (e) { T.error = e.message; T.list = T.list || []; }
+    T.loading = false;
+    const box = document.getElementById('dash-cal');
+    if (box && ctx.route() === 'dashboard') { box.innerHTML = todayBody(); ctx.applyDynamicStyles(box); todayAfter(box); }
+  }
+  function todayBody() {
+    const { esc, icon } = ctx;
+    const day = ctx.isoToday(), next = add(day, 1);
+    if (!ctx.D().google?.connected) {
+      return `<div class="dcal-head"><div class="stack"><p class="overline">Aujourd'hui</p><h2 class="h-s">${esc(longDay(day))}</h2></div></div>
+        <p class="empty">Connecte Google Agenda pour voir ta journée ici.</p><div class="dcal-foot"><button class="btn secondary small" data-act="cal-setup">Connecter Google Agenda</button></div>`;
+    }
+    const evs = T.list || [];
+    const all = evs.filter((e) => e.allDay && e.start < next && e.end > day);
+    const timed = layout(evs.filter((e) => !e.allDay && e.start.slice(0, 10) <= day && e.end.slice(0, 10) >= day)
+      .map((e) => ({ ...e, _s: e.start.slice(0, 10) < day ? 0 : mins(e.start), _e: e.end.slice(0, 10) > day ? 1440 : mins(e.end) }))
+      .filter((e) => e._e > e._s || e.start === e.end));
+    const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+    // Plage affichée : 8 h – 20 h, élargie aux événements de la journée.
+    const h0 = Math.min(8, ...timed.map(({ e }) => Math.floor(e._s / 60))), h1 = Math.max(20, ...timed.map(({ e }) => Math.ceil(e._e / 60)));
+    const top = (m) => (m / 60 - h0) * TH;
+    const upcoming = timed.map(({ e }) => e).filter((e) => e._e > nowMin).length;
+    const create = writable().length ? `<button class="icon-btn" data-act="cal-new" aria-label="Nouvel événement" title="Nouvel événement">${icon('plus')}</button>` : '';
+    const hours = Array.from({ length: h1 - h0 + 1 }, (_, i) => `<span class="dcal-hour" data-css="top:${i * TH}px"><span>${h0 + i} h</span></span>`).join('');
+    const blocks = timed.map(({ e, col, n }) => `<button class="cal-ev dcal-ev ${e._e - e._s < 45 ? 'short' : ''} ${e._e <= nowMin ? 'past' : ''}" data-act="cal-event" data-id="${esc(e.id)}"
+        data-css="top:${top(e._s)}px;height:${Math.max(e._e - e._s, 20) / 60 * TH - 2}px;left:calc(${col / n * 100}% + 2px);width:calc(${100 / n}% - 4px);--c:${color(e)}">
+        <b>${esc(e.title)}</b><span>${e.start.slice(0, 10) === day ? hhmm(e.start) : ''}${e.end.slice(0, 10) === day ? ' – ' + hhmm(e.end) : ''}${e.location ? ' · ' + esc(e.location) : ''}</span></button>`).join('');
+    const count = timed.length + all.length;
+    return `<div class="dcal-head"><div class="stack"><p class="overline">Aujourd'hui</p><h2 class="h-s">${esc(longDay(day))}</h2>
+        <p class="caption">${T.list ? (count ? `${count} événement${count > 1 ? 's' : ''}${upcoming ? ` · ${upcoming} à venir` : ''}` : 'Journée libre') : 'Chargement…'}${T.error ? ' · ' + esc(T.error) : ''}</p></div>
+        <span class="cred-tools">${create}<a class="icon-btn" href="#/calendrier" aria-label="Ouvrir le calendrier" title="Ouvrir le calendrier">${icon('arrow-out')}</a></span></div>
+      ${all.length ? `<div class="dcal-all">${all.map((e) => chip(e)).join('')}</div>` : ''}
+      <div class="dcal-scroll" tabindex="0" aria-label="Agenda du jour"><div class="dcal-body" data-css="height:${(h1 - h0) * TH + 12}px">${hours}
+        <div class="dcal-col">${blocks}${nowMin / 60 >= h0 && nowMin / 60 <= h1 ? `<i class="cal-now" data-css="top:${top(nowMin)}px"></i>` : ''}</div></div></div>`;
+  }
+  function todayPanel() {
+    const day = ctx.isoToday();
+    if (ctx.D().google?.connected && (T.day !== day || (!T.list && !T.loading))) loadToday(day);
+    return `<aside class="card dcal" id="dash-cal" aria-label="Agenda du jour">${todayBody()}</aside>`;
+  }
+  // Après rendu : la colonne se cale sur l'heure en cours (une heure avant).
+  function todayAfter(root) {
+    const sc = root.querySelector('.dcal-scroll');
+    const now = root.querySelector('.dcal-col .cal-now');
+    if (sc && now) sc.scrollTop = Math.max(0, now.offsetTop - TH);
+  }
+
   const longDay = (s) => { const d = d0(s); return `${['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'][d.getDay()]} ${d.getDate()} ${ctx.MONTHS[d.getMonth()]}`; };
 
   function move(dir) {
@@ -355,7 +415,7 @@ window.CeteCalendar = (() => {
     'cal-goto': (id) => { st.date = id; if (st.view === 'month') st.view = 'day'; ctx.render(); },
     'cal-refresh': async () => { st.cache = {}; await load(true); ctx.toast('Agenda actualisé.'); },
     'cal-event': (id) => detail(id),
-    'cal-new': () => eventModal(null, { day: st.date || ctx.isoToday(), minute: undefined }),
+    'cal-new': () => eventModal(null, { day: ctx.route() === 'dashboard' ? ctx.isoToday() : st.date || ctx.isoToday(), minute: undefined }),
     'cal-setup': () => { location.hash = '#/configuration'; setTimeout(() => document.getElementById('agendas')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); },
   };
 
@@ -368,5 +428,5 @@ window.CeteCalendar = (() => {
     else if (k === 'n' && writable().length) { e.preventDefault(); actions['cal-new'](); }
   });
 
-  return { init: (c) => { ctx = c; }, view, after, actions, reset: () => { st.cache = {}; } };
+  return { init: (c) => { ctx = c; }, view, after, actions, todayPanel, todayAfter, reset: () => { st.cache = {}; T.day = null; T.list = null; } };
 })();

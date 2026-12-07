@@ -216,28 +216,32 @@ function viewDashboard() {
       <div class="bars">${k.cur.map((v, i) => `<div class="m ${i === k.m ? 'now' : i === maxIdx ? 'max' : ''}" title="${cap(MONTHS[i])}${S.showCA ? ' : ' + eur(v) : ''}"><i data-h="${Math.max(4, Math.round(v / max * 120))}"></i><span class="caption">${MONTHS[i][0].toUpperCase()}</span></div>`).join('')}</div></section>`;
     side = `<div class="col kpis-side">${kpi('À encaisser', eur(k.s.dueTTC), 'TTC, dû par les clients')}${kpi('Trésorerie', eur(k.s.treso), 'Solde bancaire')}${kpi('Ce mois', ca(k.cur[k.m]), k.m ? `${ca(k.cur[k.m - 1])} en ${MONTHS[k.m - 1]}` : `${cap(MONTHS[k.m])} en cours`)}</div>`;
   }
-  const send = toSend();
-  const owing = D().clients.filter((c) => c.encours > 0).sort((a, b) => b.encours - a.encours).slice(0, 3);
-  const owingRow = (c) => {
-    const inv = pending().filter((i) => i.client_id === c.id);
-    const oldest = inv[0];
-    const detail = inv.length ? `${inv.length} facture${inv.length > 1 ? 's' : ''}${oldest?.date ? `, la plus ancienne ${/^[aeo]/.test(MONTHS[parseDate(oldest.date).getMonth()]) ? "d'" : 'de '}${MONTHS[parseDate(oldest.date).getMonth()]}` : ''}` : 'Encours HT';
-    return `<a class="list-row" href="#/clients" data-act="open-client" data-id="${c.id}">${avatar(c)}<span class="stack"><span class="label-m">${esc(c.name)}</span><span class="caption">${esc(detail)}</span></span>
-      <span class="amount num">${eur(c.encours)}</span>${oldest ? ageBadge(oldest.date) : badge('À relancer', 'accent')}</a>`;
-  };
-  const opts = D().optimisations.filter((o) => !o.done).slice(0, 4);
-  const tasks = [...D().tasks.filter((t) => t.col === 'todo' || t.col === 'doing').sort((a, b) => (a.due_date || '9').localeCompare(b.due_date || '9')).slice(0, 3), ...D().tasks.filter((t) => t.col === 'done').slice(0, 1)];
+  // Tâches en cours : « En cours » d'abord, puis « À faire » et « En validation », par échéance.
+  const rank = { doing: 0, todo: 1, review: 2 };
+  const open = D().tasks.filter((t) => t.col in rank);
+  const tasks = [...open].sort((a, b) => rank[a.col] - rank[b.col] || (a.due_date || '9').localeCompare(b.due_date || '9')).slice(0, 6);
   const taskRow = (t) => {
-    const c = clientById(t.client_id), done = t.col === 'done';
-    const b = done ? badge('Terminé') : t.tag === 'Priorité haute' ? badge('Urgent', 'accent') : t.col === 'doing' ? badge('En cours', 'info') : t.col === 'review' ? badge('En validation', 'info') : badge('À faire');
-    return `<div class="list-row ${done ? 'is-done' : ''}"><button class="check" role="checkbox" aria-checked="${done}" aria-label="Terminer « ${esc(t.title)} »" data-act="toggle-task" data-id="${t.id}">${icon('check')}</button>
-      <span class="stack"><span class="label-m">${esc(t.title)}</span><span class="caption">${esc(c?.name || '')} · ${done ? 'terminé' : t.due_date ? 'échéance ' + dShort(t.due_date, false) : 'sans échéance'}</span></span>${b}</div>`;
+    const c = clientById(t.client_id), late = t.due_date && t.due_date < isoToday();
+    const b = t.tag === 'Priorité haute' ? badge('Urgent', 'accent') : t.col === 'doing' ? badge('En cours', 'info') : t.col === 'review' ? badge('En validation', 'info') : badge('À faire');
+    return `<div class="list-row"><button class="check" role="checkbox" aria-checked="false" aria-label="Terminer « ${esc(t.title)} »" data-act="toggle-task" data-id="${t.id}">${icon('check')}</button>
+      ${avatar(c)}<button class="stack" data-act="edit-task" data-id="${t.id}"><span class="label-m">${esc(t.title)}</span><span class="caption ${late ? 'late' : ''}">${esc(c?.name || '')} · ${t.due_date ? (late ? 'en retard, ' : 'échéance ') + dShort(t.due_date, false) : 'sans échéance'}</span></button>${b}</div>`;
   };
-  return head + `<div class="row">${hero}${side}</div>
-    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Factures à envoyer</h2><span class="aside">${send.length} facture${send.length > 1 ? 's' : ''} · ${eur(sum(send.map((i) => i.amount_ht)))}</span></div>${send.map((i) => invoiceRow(i)).join('') || empty('Rien à envoyer.')}</section>
-      <section class="card grow"><div class="card-head"><h2 class="h-s">Relances à faire</h2><span class="aside">${k?.s.unpaidHT != null ? eur(k.s.unpaidHT) + ' HT en attente' : ''}</span></div>${owing.map(owingRow).join('') || empty('Aucun encours client.')}</section></div>
-    <div class="row"><section class="card grow"><div class="card-head"><h2 class="h-s">Optimisations</h2><a class="aside" href="#/comptabilite">Voir les ${D().optimisations.length}</a></div>${opts.map((o) => optRow(o, D().optimisations.indexOf(o) + 1)).join('') || empty('Toutes les actions sont faites.')}</section>
-      <section class="card grow"><div class="card-head"><h2 class="h-s">Tâches en cours</h2><a class="aside" href="#/projets">Ouvrir le kanban</a></div>${tasks.map(taskRow).join('') || empty('Aucune tâche.')}</section></div>`;
+  // Raccourcis propale : une prestation pré-cochée, puis les dernières propositions modifiées.
+  const SHORT = [['identite', 'Identité visuelle', 'pen'], ['webflow', 'Site Webflow', 'globe'], ['shopify', 'Site Shopify', 'wallet'], ['seo', 'Référencement', 'search']];
+  const props = [...(D().proposals || [])].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 3);
+  const propCard = `<section class="card dprop"><div class="card-head"><h2 class="h-s">Nouvelle propale</h2><a class="aside" href="#/propositions">Toutes les propales</a></div>
+    <div class="dprop-grid">${SHORT.map(([id, l, ic]) => `<button class="dprop-btn" data-act="pf-new" data-id="${id}"><span class="round">${icon(ic)}</span><span class="label-m">${l}</span></button>`).join('')}
+      <button class="dprop-btn blank" data-act="pf-new"><span class="round">${icon('plus')}</span><span class="label-m">Sur mesure</span></button></div>
+    ${props.length ? `<div class="dprop-recent"><span class="overline">Récentes</span>${props.map((p) => `<a href="#/propositions/${p.id}" class="badge ${p.status === 'published' ? 'info' : ''}">${esc(p.name)}</a>`).join('')}</div>` : ''}</section>`;
+  const taskCard = `<section class="card grow"><div class="card-head"><h2 class="h-s">Tâches en cours</h2><a class="aside" href="#/projets">${open.length} tâche${open.length > 1 ? 's' : ''} · ouvrir le kanban</a></div>${tasks.map(taskRow).join('') || empty('Aucune tâche en cours.')}</section>`;
+  return head + `<div class="dash">
+    <div class="dash-main">
+      <div class="row">${hero}${side}</div>
+      ${propCard}
+      <div class="row">${taskCard}${MAIL.preview()}</div>
+    </div>
+    ${CAL.todayPanel()}
+  </div>`;
 }
 
 // Salaires : virements de la catégorie Tiime « SALAIRES » (Trade Republic compris), par date de virement.
@@ -654,6 +658,7 @@ function render() {
   applyDynamicStyles(app);
   document.title = route() === 'dashboard' ? 'Dashboard' : `${NAV.find((n) => n[0] === route())[1]} — Dashboard`;
   if (route() === 'calendrier') CAL.after(app);
+  if (route() === 'dashboard') CAL.todayAfter(app);
   if (route() === 'perso') persoAfter(app);
   if (route() === 'propositions') PROPS.after(app);
   if (route() === 'cms') SITE.after(app);
@@ -716,7 +721,7 @@ function clientModal(c) {
   modal({ title: c ? 'Modifier le client' : 'Nouveau client', values: c || { status: 'actif', tone: 'forest' },
     fields: [{ name: 'name', label: 'Nom', required: true, wide: true }, { name: 'contact', label: 'Contact facturation' }, { name: 'email', label: 'E-mail', type: 'email' },
       { name: 'status', label: 'Statut', type: 'select', options: Object.entries(CLIENT_STATUS).map(([k, v]) => [k, v[0]]) },
-      { name: 'tone', label: 'Couleur de la pastille', type: 'select', options: [['forest', 'Forest green'], ['taupe', 'Warm taupe'], ['light', 'Clair'], ['dark', 'Charcoal']] },
+      { name: 'tone', label: 'Couleur de la pastille', type: 'select', options: [['forest', 'Bleu'], ['taupe', 'Violet'], ['light', 'Clair'], ['dark', 'Charcoal']] },
       { name: 'initials', label: 'Initiales', placeholder: 'Automatiques' }],
     note: c ? 'Supprimer un client supprime aussi ses factures et ses tâches. CA et encours viennent de Tiime.' : 'CA et encours seront renseignés par la lecture de Tiime.',
     onSubmit: async (v) => { const r = await api('save', { entity: 'clients', row: { ...v, id: c?.id } }); S.clientId = Number(r.row.id); await reload(); },
