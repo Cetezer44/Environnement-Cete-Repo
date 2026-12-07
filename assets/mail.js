@@ -638,6 +638,26 @@ window.CeteMail = (() => {
     }
     compose({ to: primary.map(full).join(', '), cc: cc.map(full).join(', '), subject: reSubject(m.subject, 're'), reply: src, quoteOf: m, mode });
   }
+  // Prénom du destinataire : nom affiché dans l'adresse, sinon contact ou contact de facturation de la base clients.
+  function firstName(addr) {
+    const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(addr);
+    let name = m ? m[1].trim() : '';
+    const email = (m ? m[2] : addr).trim().toLowerCase();
+    if (!name && email.includes('@')) {
+      const D = ctx.D();
+      name = (D.contacts || []).find((x) => (x.email || '').toLowerCase() === email)?.name
+        || D.clients.find((c) => (c.email || '').toLowerCase() === email)?.contact || '';
+    }
+    if (!name || /@|no-?reply|ne-?pas-?r|info|contact|bonjour|hello|service|support|team|équipe/i.test(name)) return '';
+    const w = name.replace(/^(m\.|mme|mlle|monsieur|madame|dr)\s+/i, '').split(/\s+/)[0];
+    return w.length > 1 ? w.charAt(0).toUpperCase() + w.slice(1) : '';
+  }
+  function greeting(to) {
+    const list = String(to).split(/[,;](?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim()).filter(Boolean);
+    if (list.length > 1) return 'Bonjour à tous,';
+    const n = list.length ? firstName(list[0]) : '';
+    return n ? `Bonjour ${n},` : 'Bonjour,';
+  }
   let draftOpen = false;
   function compose(o = {}) {
     if (draftOpen && !confirm('Un message est en cours de rédaction. Le remplacer ?')) return;
@@ -670,14 +690,22 @@ window.CeteMail = (() => {
       <div class="acts"><span class="caption left">⌘ ↵ pour envoyer</span><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" type="submit">${ic(I.sent)}Envoyer</button></div>
     </form></div>`;
     const form = root.querySelector('form'), body = form.querySelector('.mbody');
-    body.innerHTML = '<div><br></div>';
+    // Trame de chaque message : « Bonjour Prénom, » en titre gras, une ligne pour écrire, « Bonne journée. » en italique.
+    body.innerHTML = `<h2 data-greet><b>${esc(greeting(o.to || ''))}</b></h2><div data-write><br></div><div><br></div><div><i>Bonne journée.</i></div>`;
     const sigBox = form.querySelector('.msig-prev'), sigFrame = sigBox.querySelector('iframe'), sigOn = sigBox.querySelector('[name=withsig]');
     const sigState = () => sigBox.classList.toggle('off', !sigOn.checked);
     sigOn.addEventListener('change', sigState); sigState();
     sigFrame.addEventListener('load', () => { try { sigFrame.style.height = sigFrame.contentDocument.documentElement.scrollHeight + 'px'; } catch { /* */ } });
     const quoteBox = form.querySelector('[data-quote-box]');
     try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch { /* navigateur ancien */ }
-    const caretStart = () => { const r = document.createRange(); r.setStart(body.firstChild || body, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+    const caretStart = () => { const r = document.createRange(); r.setStart(body.querySelector('[data-write]') || body.firstChild || body, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+    // La salutation suit les destinataires tant qu'elle n'a pas été retouchée à la main.
+    const toIn = form.querySelector('[name=to]');
+    let greetAuto = true;
+    body.addEventListener('input', (e) => { const g = body.querySelector('[data-greet]'); if (g && g.contains(getSelection().anchorNode)) greetAuto = false; });
+    const syncGreet = () => { const g = body.querySelector('[data-greet]'); if (greetAuto && g) g.innerHTML = `<b>${esc(greeting(toIn.value))}</b>`; };
+    toIn.addEventListener('input', syncGreet);
+    toIn.addEventListener('change', syncGreet);
     // Barre de mise en forme : gras, italique, titre (bascule titre ↔ texte). Le collage se fait en texte brut.
     const tools = form.querySelector('.mtools');
     const refresh = () => {
@@ -747,7 +775,7 @@ window.CeteMail = (() => {
       } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.lastChild.textContent = 'Envoyer'; }
     };
     (o.to ? (o.subject ? body : form.querySelector('[name=subject]')) : form.querySelector('[name=to]')).focus();
-    if (o.to && o.subject) caretStart();
+    if (o.to && o.subject) { body.focus(); caretStart(); }
   }
 
   // ---------- Actions ----------
