@@ -170,7 +170,7 @@ const route = () => { const r = location.hash.replace(/^#\/?/, '').split(/[/?]/)
 function shell(content) {
   const r = route();
   const u = S.user;
-  const item = ([id, label, ic]) => `<a class="nav-item" href="#/${id}" ${r === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`;
+  const item = ([id, label, ic]) => `<a class="nav-item" href="#/${id}" data-tip="${label}" data-tip="${label}" ${r === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`;
   return `<div class="shell"><aside class="sidebar"><a class="logo-wrap" href="#/dashboard" aria-label="Accueil">${LOGO}</a>
     <nav aria-label="Navigation principale">${NAV.filter((n) => n[0] !== 'perso').map(item).join('')}</nav>
     <div class="spacer"></div>
@@ -666,6 +666,49 @@ function render() {
   if (S.newTaskCol) $('.knew input[name=title]')?.focus();
   else if (focusKey) $(`[data-change="${focusKey}"]`)?.focus();
 }
+
+// ---------- Infobulles ----------
+// Au survol (ou au clavier) de n'importe quelle icône de l'application, son action s'affiche.
+// Le texte vient du title / aria-label de l'icône ; le title est mis de côté pour éviter la bulle native en double.
+const TIP_SCOPE = '#app, #modal-root, .mctx';
+const TIP_ICONS = '.icon-btn, .mtog, .mstar, .check, .mx, [data-fmt], .mmsg-fold, .toggle';
+let tipEl = null, tipFor = null, tipT = null;
+const tipTarget = (node) => {
+  const el = node?.closest?.('button, a, [role="checkbox"]');
+  if (!el || !el.closest(TIP_SCOPE)) return null;
+  const label = el.dataset.tip || el.getAttribute('title') || el.getAttribute('aria-label');
+  if (!label) return null;
+  return el.matches(TIP_ICONS) || !el.innerText.trim() ? el : null; // icône seule (texte absent ou masqué)
+};
+function tipShow(el) {
+  if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title'); }
+  const label = el.dataset.tip || el.getAttribute('aria-label');
+  if (!label || !el.isConnected) return;
+  if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'tip'; tipEl.setAttribute('role', 'tooltip'); document.body.appendChild(tipEl); }
+  tipEl.textContent = label;
+  tipEl.classList.remove('on', 'below');
+  const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  const below = r.top - h - 8 < 4;
+  tipEl.classList.toggle('below', below);
+  tipEl.style.left = `${Math.round(Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2)))}px`;
+  tipEl.style.top = `${Math.round(below ? r.bottom + 8 : r.top - h - 8)}px`;
+  requestAnimationFrame(() => tipEl?.classList.add('on'));
+}
+function tipHide() { clearTimeout(tipT); tipFor = null; tipEl?.classList.remove('on'); }
+document.addEventListener('mouseover', (e) => {
+  const el = tipTarget(e.target);
+  if (el === tipFor) return;
+  tipHide();
+  if (!el) return;
+  tipFor = el;
+  if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title'); }
+  tipT = setTimeout(() => { if (tipFor === el) tipShow(el); }, 350);
+});
+document.addEventListener('focusin', (e) => { const el = tipTarget(e.target); if (el && el.matches(':focus-visible')) { tipFor = el; tipShow(el); } });
+document.addEventListener('focusout', tipHide);
+document.addEventListener('mousedown', tipHide, true);
+document.addEventListener('scroll', tipHide, true);
+window.addEventListener('hashchange', tipHide);
 
 // ---------- Fenêtres de saisie ----------
 function modal({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, onDelete, note }) {
