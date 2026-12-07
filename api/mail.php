@@ -1306,6 +1306,9 @@ function mail_view_html(string $html, string $box, int $uid): array
             $src = trim($el->getAttribute('src'));
             if (preg_match('/^cid:(.+)$/i', $src, $m)) {
                 $el->setAttribute('src', mail_view_url(['f' => $box, 'u' => $uid, 'cid' => rawurldecode($m[1])]));
+            } elseif (preg_match('#^https://(dashboard\.cete\.studio|' . preg_quote((string)($_SERVER['HTTP_HOST'] ?? 'dashboard.cete.studio'), '#') . ')(/assets/[\w./-]+\.(png|jpe?g|gif|webp))$#i', $src, $own)) {
+                // Images de l'outil lui-même (signature) : servies directement, sans relais ni blocage.
+                $el->setAttribute('src', $own[2]);
             } elseif (preg_match('#^https?://#i', $src)) {
                 $el->removeAttribute('src');
                 $el->setAttribute('data-src', mail_view_url(['px' => $src]));

@@ -573,7 +573,7 @@ window.CeteMail = (() => {
         const blocked = doc.querySelectorAll('img[data-blocked]').length;
         const bi = art.querySelector('.mimg'); if (bi) bi.hidden = !blocked;
         const from = M.thread?.messages.find((x) => x.uid === Number(fr.dataset.uid))?.from.email.toLowerCase();
-        if (blocked && from && trust().includes(from)) showImages(fr);
+        if (blocked && from && (from === me() || trust().includes(from))) showImages(fr); // mes propres mails : images affichées
         doc.addEventListener('click', (e) => {
           const a = e.target.closest('a[href^="mailto:"]');
           if (!a) return;
