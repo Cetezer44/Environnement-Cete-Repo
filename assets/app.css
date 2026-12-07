@@ -816,3 +816,20 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mmove-list .mf.sugg .ic { color: var(--accent-line); }
 .mmove-sugg { display: flex; flex-direction: column; gap: 2px; }
 .mmove-h .caption { text-transform: none; letter-spacing: 0; }
+
+/* Mail : envoi différé (10 s pour annuler) */
+#msend-stack { position: fixed; right: 24px; bottom: 24px; z-index: 65; display: flex; flex-direction: column; gap: 10px; width: 340px; max-width: calc(100vw - 32px); }
+body:has(#msend-stack .msend) #toasts { bottom: 180px; }
+.msend { display: flex; flex-direction: column; gap: 14px; padding: 18px 18px 16px; background: #14141c; border-color: var(--border-strong); box-shadow: 0 18px 50px rgba(0, 0, 0, .55); animation: msend-in .22s ease-out; transition: opacity .2s, transform .2s; }
+.msend.out { opacity: 0; transform: translateY(8px); }
+@keyframes msend-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.msend-top { display: flex; align-items: center; gap: 14px; }
+.msend-top .stack { min-width: 0; }
+.msend-top .caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msend-n { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--accent-soft); color: var(--accent-line); font: 500 16px/1 var(--font); font-variant-numeric: tabular-nums; }
+.msend-bar { height: 3px; border-radius: 99px; background: var(--glass-strong); overflow: hidden; }
+.msend-bar i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; transition: transform linear; }
+.msend-bar i.run { transform: scaleX(0); }
+.msend-acts { display: flex; gap: 8px; }
+.msend-acts .btn { flex: 1; }
+@media (max-width: 760px) { #msend-stack { right: 16px; bottom: 16px; } }

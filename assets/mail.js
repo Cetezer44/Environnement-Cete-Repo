@@ -832,23 +832,75 @@ window.CeteMail = (() => {
         forward: o.forward ? { folder: o.forward.folder, uid: o.forward.uid, parts: [...form.querySelectorAll('[name=fwd]:checked')].map((x) => x.value) } : null };
       const files = [...filesIn.files];
       if (files.reduce((s, f) => s + f.size, 0) > 24e6) { err.textContent = 'Pièces jointes trop lourdes : 25 Mo au total.'; return; }
-      btn.disabled = true; btn.lastChild.textContent = 'Envoi…'; err.textContent = '';
-      try {
-        if (files.length) {
-          const fd = new FormData();
-          fd.append('data', JSON.stringify(payload));
-          files.forEach((f) => fd.append('files[]', f));
-          await ctx.apiUpload('mail_send', fd);
-        } else await ctx.api('mail_send', payload);
-        close(true);
-        ctx.toast('Message envoyé.');
-        if (o.reply && M.open) setTimeout(() => { if (M.open) openThread(M.open.uid, M.open.folder); }, 2500);
-        if (folderRole(M.folder) === 'sent') setTimeout(() => loadList(false, true), 2500);
-      } catch (ex) { err.textContent = ex.message; btn.disabled = false; btn.lastChild.textContent = 'Envoyer'; }
+      err.textContent = '';
+      // Envoi différé de 10 s : la fenêtre est mise de côté (contenu, pièces jointes compris) et peut revenir telle quelle.
+      const back = root.querySelector('.modal-back');
+      back.remove(); draftOpen = false; document.removeEventListener('selectionchange', refresh);
+      const restore = (msg = '') => {
+        if (draftOpen && !confirm('Un message est en cours de rédaction. Le remplacer par celui dont l\'envoi est annulé ?')) return false;
+        root.innerHTML = ''; root.appendChild(back); draftOpen = true;
+        document.addEventListener('selectionchange', refresh);
+        btn.disabled = false; btn.lastChild.textContent = 'Envoyer'; err.textContent = msg;
+        body.focus();
+        return true;
+      };
+      const send = async () => {
+        try {
+          if (files.length) {
+            const fd = new FormData();
+            fd.append('data', JSON.stringify(payload));
+            files.forEach((f) => fd.append('files[]', f));
+            await ctx.apiUpload('mail_send', fd);
+          } else await ctx.api('mail_send', payload);
+          ctx.toast('Message envoyé.');
+          if (o.reply && M.open) setTimeout(() => { if (M.open) openThread(M.open.uid, M.open.folder); }, 2500);
+          if (folderRole(M.folder) === 'sent') setTimeout(() => loadList(false, true), 2500);
+        } catch (ex) {
+          ctx.toast(`Le message n'est pas parti : ${ex.message}`, true);
+          restore(ex.message);
+        }
+      };
+      delayedSend({ label: v.subject.trim() || '(sans objet)', to: v.to || v.cc || v.bcc, send, restore });
     };
     (o.to ? (o.subject ? body : form.querySelector('[name=subject]')) : form.querySelector('[name=to]')).focus();
     if (o.to && o.subject) { body.focus(); caretStart(); }
   }
+
+  // ---------- Envoi différé (10 s pour annuler) ----------
+  const UNDO_S = 10;
+  const pendingSends = new Set();
+  function delayedSend({ label, to, send, restore }) {
+    let stack = document.getElementById('msend-stack');
+    if (!stack) { stack = document.createElement('div'); stack.id = 'msend-stack'; stack.setAttribute('aria-live', 'polite'); document.body.appendChild(stack); }
+    const el = document.createElement('div');
+    el.className = 'card msend';
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<div class="msend-top"><span class="msend-n" aria-hidden="true">${UNDO_S}</span><div class="stack"><p class="label-m">Envoi dans <span data-left>${UNDO_S}</span> s</p><p class="caption">${esc(label)}${to ? ` · ${esc(String(to).split(',')[0].replace(/<.*>/, '').trim())}` : ''}</p></div></div>
+      <div class="msend-bar"><i></i></div>
+      <div class="msend-acts"><button type="button" class="btn secondary small" data-undo>Annuler l'envoi</button><button type="button" class="btn ghost small" data-now>Envoyer maintenant</button></div>`;
+    stack.appendChild(el);
+    const bar = el.querySelector('.msend-bar i');
+    requestAnimationFrame(() => { bar.style.transitionDuration = `${UNDO_S}s`; bar.classList.add('run'); });
+    const job = { done: false };
+    pendingSends.add(job);
+    const end = () => { job.done = true; pendingSends.delete(job); clearInterval(tick); clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 200); };
+    const go = () => { if (job.done) return; end(); send(); };
+    let left = UNDO_S;
+    const tick = setInterval(() => { left -= 1; el.querySelector('[data-left]').textContent = Math.max(0, left); el.querySelector('.msend-n').textContent = Math.max(0, left); }, 1000);
+    const timer = setTimeout(go, UNDO_S * 1000);
+    job.undo = () => { if (job.done) return; if (!restore()) return; end(); ctx.toast('Envoi annulé : le message est de nouveau ouvert.'); };
+    el.querySelector('[data-undo]').onclick = job.undo;
+    el.querySelector('[data-now]').onclick = go;
+    el.querySelector('[data-undo]').focus({ preventScroll: true });
+  }
+  // ⌘Z / Ctrl+Z hors d'un champ de saisie : annule le dernier envoi en attente.
+  document.addEventListener('keydown', (e) => {
+    if (!pendingSends.size || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+    e.preventDefault(); [...pendingSends].pop().undo();
+  });
+  // Fermer l'onglet pendant le décompte : le navigateur demande confirmation (le message ne partirait pas).
+  window.addEventListener('beforeunload', (e) => { if (pendingSends.size) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- Actions ----------
   // Action sur des lignes de la liste (sélection, clic droit, boutons de ligne). Les messages qui quittent le dossier disparaissent.
