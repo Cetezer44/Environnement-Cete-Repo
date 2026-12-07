@@ -24,7 +24,16 @@ function mail_settings(): array
 function mail_public(): array
 {
     $m = mail_settings();
-    return ['configured' => !empty($m['email']) && !empty($m['password']), 'email' => $m['email'] ?? '', 'name' => $m['name'] ?? '', 'signature' => $m['signature'] ?? ''];
+    return ['configured' => !empty($m['email']) && !empty($m['password']), 'email' => $m['email'] ?? '', 'name' => $m['name'] ?? '',
+        'signature_html' => $m['signature_html'] ?? '', 'signature_on' => ($m['signature_on'] ?? true) !== false];
+}
+
+/** Signature HTML ajoutée à la fin des mails : celle de la configuration, sinon la signature Cété Studio (assets/mail/signature.html). */
+function mail_signature(): string
+{
+    $custom = trim((string)(mail_settings()['signature_html'] ?? ''));
+    $html = $custom !== '' ? $custom : trim((string)@file_get_contents(__DIR__ . '/../assets/mail/signature.html'));
+    return preg_replace('/>\s+</', '><', $html); // sans les retours à la ligne du fichier (version texte propre, mail plus léger)
 }
 
 /** Hôtes : Gmail en production ; serveur local en clair pour les tests (serveur PHP intégré + CETE_MAIL_DEV=hôte:portIMAP:portSMTP). */
@@ -47,7 +56,9 @@ function mail_save_settings(array $in): array
     if ($pass === '' && (empty($m['password']) || ($m['email'] ?? '') !== $email)) api_error(422, 'Colle le mot de passe d\'application (16 lettres).');
     if (strlen($pass) > 200) api_error(422, 'Mot de passe trop long.');
     $name = mb_substr(trim(str_replace(["\r", "\n"], ' ', (string)($in['name'] ?? ''))), 0, 120);
-    $sig = mb_substr(str_replace("\r", '', (string)($in['signature'] ?? '')), 0, 2000);
+    $sig = trim(str_replace("\r", '', (string)($in['signature_html'] ?? '')));
+    if (strlen($sig) > 60_000) api_error(422, 'Signature trop longue.');
+    if ($sig !== '' && preg_match('/<\s*(script|iframe|object|embed|form)\b|\son\w+\s*=|javascript:/i', $sig)) api_error(422, 'La signature ne peut contenir ni script ni formulaire.');
     if ($pass !== '') {
         // Vérification avant d'enregistrer : un mauvais mot de passe ne remplace pas un bon.
         $im = new ImapClient(...mail_hosts()['imap']);
@@ -57,7 +68,9 @@ function mail_save_settings(array $in): array
     }
     $m['email'] = $email;
     $m['name'] = $name;
-    $m['signature'] = rtrim($sig);
+    $m['signature_html'] = $sig;
+    $m['signature_on'] = !isset($in['signature_on']) || !empty($in['signature_on']) && $in['signature_on'] !== 'off';
+    unset($m['signature']); // ancienne signature texte
     setting_set('mail', $m);
     return mail_public();
 }
@@ -428,6 +441,7 @@ function mail_html_to_text(string $html): string
 {
     $html = preg_replace('#<(head|style|script|title)\b[^>]*>.*?</\1>#is', '', $html);
     $html = preg_replace('#<(br|/p|/div|/tr|/li|/h[1-6]|/blockquote|/table)\b[^>]*>#i', "$0\n", $html);
+    $html = preg_replace('#</t[dh]>#i', '$0 ', $html);
     $t = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $t = preg_replace("/[ \t\x{00A0}]+/u", ' ', $t);
     $t = preg_replace("/ *\n */", "\n", $t);
@@ -1074,6 +1088,14 @@ function mail_send(array $in, array $files = []): array
     if (strlen($html) > 4_000_000) api_error(422, 'Message trop long.');
     // Rédaction mise en forme (gras, italique, titre) : HTML nettoyé + version texte pour les messageries qui n'affichent pas le HTML.
     $html = $html !== '' ? mail_compose_html($html) : '';
+    // Signature HTML entre le message et la citation (comme Gmail), sauf si décochée dans la fenêtre de rédaction.
+    $quote = trim((string)($in['quote_html'] ?? ''));
+    $quote = $quote !== '' ? mail_compose_html($quote) : '';
+    $withSig = !array_key_exists('signature', $in) || !empty($in['signature']);
+    if ($html !== '' || $quote !== '') {
+        $sigHtml = $withSig ? mail_signature() : '';
+        $html = $html . ($sigHtml !== '' ? '<div><br></div><div class="cete-signature">' . $sigHtml . '</div>' : '') . ($quote !== '' ? '<div><br></div>' . $quote : '');
+    }
     $body = $html !== '' ? mail_html_to_text(preg_replace('#<blockquote\b[^>]*>(.*?)</blockquote>#is', '<blockquote>$1</blockquote>', $html)) : str_replace("\r", '', (string)($in['body'] ?? ''));
     if (strlen($body) > 2_000_000) api_error(422, 'Message trop long.');
 

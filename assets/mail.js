@@ -40,8 +40,7 @@ window.CeteMail = (() => {
     img: 'M3 4H17V16H3V4ZM3 13L7.5 9L11 12L13 10.5L17 14M12.5 7.5V7.51',
   };
   const ROLE_ICON = { inbox: 'inbox', flagged: 'star', important: 'important', sent: 'sent', drafts: 'drafts', all: 'all', junk: 'junk', trash: 'trash' };
-  const CATS = [['', 'Tous'], ['primary', 'Principale'], ['promotions', 'Promotions'], ['social', 'Réseaux sociaux'], ['updates', 'Notifications']];
-  try { M.cat = localStorage.getItem('cete.mail.cat') || ''; M.uidnext = Number(localStorage.getItem('cete.mail.uidnext')) || 0; } catch { /* stockage indisponible */ }
+  try { M.uidnext = Number(localStorage.getItem('cete.mail.uidnext')) || 0; } catch { /* stockage indisponible */ }
   const GENERIC = /^(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|icloud|me|mac|aol|gmx|proton|protonmail|pm|orange|wanadoo|free|sfr|neuf|laposte|bbox|numericable|club-internet|aliceadsl|yopmail|mail|zoho)\.[a-z.]+$/i;
 
   // ---------- Clients : adresse exacte, sinon domaine (hors messageries grand public) ----------
@@ -372,7 +371,6 @@ window.CeteMail = (() => {
         ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
         <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button>
         <button class="btn ghost small" data-act="mail-uncheck">Annuler</button></div>` : '';
-    const showCats = f?.role === 'inbox' && M.gmail && !M.q && !M.clientFilter;
     // Écrans étroits : la colonne des dossiers devient une liste déroulante.
     const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
       ${mailClients().map((x) => `<option value="c:${x.id}" ${M.clientFilter === x.id ? 'selected' : ''}>Client · ${esc(x.name)}</option>`).join('')}</select>` : '';
@@ -380,7 +378,6 @@ window.CeteMail = (() => {
         <span class="caption">${M.loading ? 'Chargement…' : `${M.total} message${M.total > 1 ? 's' : ''}${M.q ? ` pour « ${esc(M.q)} »` : ''}`}</span>
         ${M.q || c ? `<button class="aside" data-act="mail-clear">Effacer</button>` : ''}
         <button class="icon-btn" data-act="mail-refresh" aria-label="Actualiser" title="Actualiser">${ctx.icon('refresh')}</button></div>
-      ${showCats ? `<div class="seg mcats" role="tablist">${CATS.map(([k, l]) => `<button role="tab" aria-selected="${M.cat === k}" data-act="mail-cat" data-id="${k}">${l}</button>`).join('')}</div>` : ''}
       ${bulk}</div>`;
   }
   function viewList() {
@@ -453,10 +450,11 @@ window.CeteMail = (() => {
           <div class="mread-chips">${c ? `<a class="mchip" href="#/clients" data-act="mail-goclient" data-id="${c.id}" title="Ouvrir la fiche client">${ctx.avatar(c, 'xs')}<span>${esc(c.name)}</span></a><button class="aside" data-act="mail-client" data-id="${c.id}">Tous les échanges</button>`
             : `<button class="mchip ghost" data-act="mail-link">${ic(I.link)}<span>Relier à un client</span></button>`}
             ${labels.map((l) => `<span class="badge">${esc(labelName(l))}<button class="mx" data-act="mail-unlabel" data-id="${esc(l)}" aria-label="Retirer le libellé ${esc(labelName(l))}">×</button></span>`).join('')}</div></div>
-        ${msgs.map(message).join('')}
+        ${message(last, msgs.length - 1, msgs)}
         <div class="mread-reply"><button class="btn secondary small" data-act="mail-reply" data-id="${last.uid}">${ic(I.reply)}Répondre</button>
           ${(last.to || []).length + (last.cc || []).length > 1 ? `<button class="btn secondary small" data-act="mail-replyall" data-id="${last.uid}">${ic(I.replyAll)}Répondre à tous</button>` : ''}
           <button class="btn secondary small" data-act="mail-forward" data-id="${last.uid}">${ic(I.forward)}Transférer</button></div>
+        ${msgs.slice(0, -1).reverse().map((m) => message(m, msgs.indexOf(m), msgs)).join('')}
       </div>`;
   }
 
@@ -563,7 +561,6 @@ window.CeteMail = (() => {
   }
   // Rédaction mise en forme : le contenu est du HTML simple (gras, italique, titre), nettoyé par le serveur à l'envoi.
   const lines = (t) => esc(t).replace(/\n/g, '<br>');
-  const sig = () => (conf().signature ? `<div><br></div><div class="msig-c">-- <br>${lines(conf().signature)}</div>` : '');
   const reSubject = (s, p) => (p === 're' ? (/^re\s*:/i.test(s || '') ? s : `Re: ${s || ''}`) : (/^(tr|fwd?)\s*:/i.test(s || '') ? s : `Tr: ${s || ''}`));
   function quoteBlock(m, text) {
     const head = `Le ${new Date(m.date).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}, ${full(m.from)} a écrit :`;
@@ -612,13 +609,21 @@ window.CeteMail = (() => {
         <button type="button" data-fmt="h2" title="Titre" aria-label="Titre">Titre</button>
       </div>
       <div class="input mbody" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
+      <div class="msig-prev"><label class="checkline"><input type="checkbox" name="withsig" ${conf().signature_on !== false ? 'checked' : ''}><span>Signature</span></label>
+        <iframe title="Aperçu de la signature" sandbox="allow-same-origin" src="api/mailview.php?sig=1" tabindex="-1"></iframe></div>
+      ${o.quoteOf ? '<div class="mquote" data-quote-box><p class="caption">Chargement du message d\'origine…</p></div>' : ''}
       ${fwdAtt.length ? `<div class="matts">${fwdAtt.map((a) => `<label class="matt"><input type="checkbox" name="fwd" value="${esc(a.part)}" checked>${ic(I.clip)}<span>${esc(a.name)}</span><span class="caption">${size(a.size)}</span></label>`).join('')}</div>` : ''}
       <div class="mfiles"><label class="btn ghost small">${ic(I.clip)}Joindre des fichiers<input type="file" name="files" multiple hidden></label><span class="caption" data-files></span></div>
       <p class="error" role="alert"></p>
       <div class="acts"><span class="caption left">⌘ ↵ pour envoyer</span><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" type="submit">${ic(I.sent)}Envoyer</button></div>
     </form></div>`;
     const form = root.querySelector('form'), body = form.querySelector('.mbody');
-    body.innerHTML = '<div><br></div>' + sig() + (o.quoteOf ? '<div data-quote class="caption">Chargement du message d\'origine…</div>' : '');
+    body.innerHTML = '<div><br></div>';
+    const sigBox = form.querySelector('.msig-prev'), sigFrame = sigBox.querySelector('iframe'), sigOn = sigBox.querySelector('[name=withsig]');
+    const sigState = () => sigBox.classList.toggle('off', !sigOn.checked);
+    sigOn.addEventListener('change', sigState); sigState();
+    sigFrame.addEventListener('load', () => { try { sigFrame.style.height = sigFrame.contentDocument.documentElement.scrollHeight + 'px'; } catch { /* */ } });
+    const quoteBox = form.querySelector('[data-quote-box]');
     try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch { /* navigateur ancien */ }
     const caretStart = () => { const r = document.createRange(); r.setStart(body.firstChild || body, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
     // Barre de mise en forme : gras, italique, titre (bascule titre ↔ texte). Le collage se fait en texte brut.
@@ -659,9 +664,8 @@ window.CeteMail = (() => {
     if (o.quoteOf) {
       ctx.api('mail_text', { folder: (o.reply || o.forward).folder, uid: o.quoteOf.uid }).then((r) => {
         const text = r.text.trim();
-        const ph = body.querySelector('[data-quote]');
-        if (ph) ph.outerHTML = o.mode === 'forward' ? fwdBlock(o.quoteOf, text) : quoteBlock(o.quoteOf, text);
-      }, () => { body.querySelector('[data-quote]')?.remove(); });
+        quoteBox.innerHTML = (o.mode === 'forward' ? fwdBlock(o.quoteOf, text) : quoteBlock(o.quoteOf, text)).replace(/^<div><br><\/div>/, '');
+      }, () => { quoteBox.remove(); });
     }
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -670,8 +674,9 @@ window.CeteMail = (() => {
       const err = form.querySelector('.error');
       if (!v.to.trim() && !v.cc?.trim() && !v.bcc?.trim()) { err.textContent = 'Ajoute au moins un destinataire.'; return; }
       if (!v.subject.trim() && !confirm('Envoyer ce message sans objet ?')) return;
-      body.querySelector('[data-quote]')?.remove();
+      const quote = form.querySelector('[data-quote-box]');
       const payload = { to: v.to, cc: v.cc || '', bcc: v.bcc || '', subject: v.subject, html: body.innerHTML, body: body.innerText, reply: o.reply || null,
+        quote_html: quote && !quote.querySelector('p.caption:only-child') ? quote.innerHTML : '', signature: sigOn.checked,
         forward: o.forward ? { folder: o.forward.folder, uid: o.forward.uid, parts: [...form.querySelectorAll('[name=fwd]:checked')].map((x) => x.value) } : null };
       const files = [...filesIn.files];
       if (files.reduce((s, f) => s + f.size, 0) > 24e6) { err.textContent = 'Pièces jointes trop lourdes : 25 Mo au total.'; return; }
@@ -873,7 +878,6 @@ window.CeteMail = (() => {
     'mail-goconf': () => {},
     'mail-folder': (id) => { M.folder = id; M.clientFilter = 0; M.q = ''; M.list = null; M.checked.clear(); M.open = null; M.thread = null; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; paintFolders(); paintReader(); loadList(); },
     'mail-client': (id) => { M.clientFilter = Number(id); M.q = ''; M.list = null; M.checked.clear(); paintFolders(); loadList(); },
-    'mail-cat': (id) => { M.cat = id; try { localStorage.setItem('cete.mail.cat', id); } catch { /* */ } M.list = null; M.checked.clear(); loadList(); },
     'mail-clear': () => { M.q = ''; M.clientFilter = 0; const s = document.querySelector('[data-mail-search] input'); if (s) s.value = ''; M.list = null; paintFolders(); loadList(); },
     'mail-refresh': () => { M.cache.clear(); M.tcache.clear(); M.fresh = true; boot(); },
     'mail-retry': () => { M.error = ''; M.list = null; if (!M.folders) boot(); else loadList(); if (M.open) openThread(M.open.uid, M.open.folder); },
@@ -982,7 +986,8 @@ window.CeteMail = (() => {
     const c = conf();
     const body = c.configured
       ? `<div class="list-row"><span class="avatar dark">${ic(I.inbox)}</span><span class="stack"><span class="label-m">${esc(c.email)}</span><span class="caption">${esc(c.name || 'Nom d\'expéditeur non renseigné')} · lecture IMAP, envoi SMTP</span></span></div>
-        ${c.signature ? `<p class="caption msig">${esc(c.signature)}</p>` : ''}
+        <div class="msig-conf"><p class="caption">${c.signature_on !== false ? 'Signature ajoutée à la fin de chaque mail' : 'Signature désactivée'}${c.signature_html ? ' · signature personnalisée' : ' · signature Cété Studio'}</p>
+          ${c.signature_on !== false ? '<iframe title="Signature" sandbox="allow-same-origin" src="api/mailview.php?sig=1" tabindex="-1"></iframe>' : ''}</div>
         <div class="acts-row"><button class="btn secondary small" type="button" data-act="mail-test">Tester la connexion</button><button class="btn ghost small" type="button" data-act="mail-config">Modifier</button><button class="btn danger small" type="button" data-act="mail-disconnect">Déconnecter</button></div>`
       : `<ol class="msteps caption"><li>Active la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">validation en deux étapes</a> du compte Google.</li>
           <li>Crée un <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">mot de passe d'application</a> (nom : « Dashboard Cété »). Google affiche 16 lettres.</li>
@@ -993,13 +998,14 @@ window.CeteMail = (() => {
   function configModal() {
     const c = conf();
     ctx.modal({ title: 'Messagerie Gmail', submit: c.configured ? 'Enregistrer' : 'Connecter',
-      values: { email: c.email || ctx.D().settings?.company?.email || '', name: c.name || 'Cété Studio', signature: c.signature || '' },
+      values: { email: c.email || ctx.D().settings?.company?.email || '', name: c.name || 'Cété Studio', signature_html: c.signature_html || '', signature_on: c.signature_on !== false },
       fields: [{ name: 'email', label: 'Adresse Gmail', type: 'email', required: true, wide: true },
         { name: 'password', label: c.configured ? 'Mot de passe d\'application (laisser vide pour garder l\'actuel)' : 'Mot de passe d\'application (16 lettres)', type: 'password', wide: true, required: !c.configured },
         { name: 'name', label: 'Nom d\'expéditeur', wide: true, placeholder: 'Cété Studio' },
-        { name: 'signature', label: 'Signature (ajoutée sous chaque nouveau message)', type: 'textarea', wide: true, placeholder: 'Charles Tremblais\nCété Studio — cete.studio' }],
+        { name: 'signature_on', label: 'Ajouter la signature à la fin de chaque mail', type: 'checkbox', wide: true },
+        { name: 'signature_html', label: 'Signature HTML personnalisée (laisser vide pour la signature Cété Studio)', type: 'textarea', wide: true, rows: 4, placeholder: '<table>…</table>' }],
       note: 'Le mot de passe est vérifié auprès de Gmail avant d\'être enregistré, puis chiffré. Il ne sera plus affiché.',
-      onSubmit: async (v) => { const r = await ctx.api('mail_settings', v); ctx.S.data.mail = r.mail; reset(); ctx.render(); ctx.toast('Messagerie connectée.'); } });
+      onSubmit: async (v) => { const r = await ctx.api('mail_settings', { ...v, signature_on: v.signature_on === 'on' }); ctx.S.data.mail = r.mail; reset(); ctx.render(); ctx.toast('Messagerie connectée.'); } });
   }
 
   function reset() { Object.assign(M, { folders: null, list: null, open: null, thread: null, error: '', q: '', clientFilter: 0, page: 0, unread: null, polled: false }); M.checked.clear(); IDX = null; }

@@ -108,6 +108,13 @@ mail_release();
 
 if (($_GET['px'] ?? '') !== '') view_proxy((string)$_GET['px']);
 
+// Aperçu de la signature (fenêtre de rédaction, configuration) : images de l'outil servies en local.
+if (!empty($_GET['sig'])) {
+    $sig = isset($_GET['default']) ? trim((string)@file_get_contents(__DIR__ . '/../assets/mail/signature.html')) : mail_signature();
+    $sig = str_replace('https://dashboard.cete.studio/', '/', $sig);
+    view_send(str_replace('<body class="hideq">', '<body class="hideq sigprev">', mail_doc($sig, '<style>body.sigprev{padding:0;background:#fff}</style>')));
+}
+
 $box = mail_box((string)($_GET['f'] ?? ''));
 $uid = (int)($_GET['u'] ?? 0);
 if ($uid <= 0) view_fail(404, 'Message introuvable.');
