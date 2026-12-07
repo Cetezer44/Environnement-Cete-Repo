@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 const MAIL_PAGE = 50;
+const MAIL_FONT_LINK = '<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500&amp;display=swap" rel="stylesheet">';
 const MAIL_SEND_MAX = 24_000_000;   // Gmail refuse au-delà de 25 Mo (encodage compris)
 const MAIL_PART_MAX = 6_000_000;    // corps HTML ou texte affiché
 const MAIL_ROLES = ['inbox' => 'Boîte de réception', 'flagged' => 'Suivis', 'important' => 'Important', 'sent' => 'Envoyés', 'drafts' => 'Brouillons',
@@ -1158,7 +1159,8 @@ function mail_send(array $in, array $files = []): array
     $text = "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" . quoted_printable_encode(str_replace("\n", "\r\n", $body));
     if ($html !== '') {
         $ba = '=_cete_alt_' . bin2hex(random_bytes(8));
-        $doc = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><div dir="ltr" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">' . $html . '</div></body></html>';
+        // Be Vietnam Pro (Google Fonts) : chargée par Apple Mail et quelques autres ; Gmail et Outlook prennent Helvetica / Arial.
+        $doc = '<!DOCTYPE html><html><head><meta charset="utf-8">' . MAIL_FONT_LINK . '</head><body><div dir="ltr" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#222">' . $html . '</div></body></html>';
         $text = "Content-Type: multipart/alternative; boundary=\"$ba\"\r\n\r\n--$ba\r\n$text\r\n--$ba\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
             . quoted_printable_encode($doc) . "\r\n--$ba--\r\n";
     }
