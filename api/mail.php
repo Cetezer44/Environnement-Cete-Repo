@@ -739,7 +739,7 @@ function mail_rows(ImapClient $im, array $uids, bool $snippets = true, ?string $
             'seen' => in_array('\\seen', $flags, true), 'flagged' => in_array('\\flagged', $flags, true), 'answered' => in_array('\\answered', $flags, true),
             'attach' => count($lay['attachments']) > 0, 'size' => (int)($r['RFC822.SIZE'] ?? 0),
             'labels' => array_values(array_map(fn($x) => (string)$x, (array)($r['X-GM-LABELS'] ?? []))),
-            'snippet' => $snippets && $text !== '' ? mail_snippet($text, $parts) : '',
+            'snippet' => $snippets ? ($text !== '' ? mail_snippet($text, $parts) : '') : null, // null : lu ensuite (mail_snippets)
         ];
     }
     uasort($rows, fn($a, $b) => strcmp($b['date'], $a['date']) ?: $b['uid'] <=> $a['uid']);

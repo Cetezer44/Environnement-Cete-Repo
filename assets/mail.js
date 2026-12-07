@@ -86,7 +86,6 @@ window.CeteMail = (() => {
     // Une adresse dont le domaine est déjà couvert est inutile dans la recherche.
     return [...doms, ...[...set].filter((e) => !doms.has(e.split('@')[1]))];
   }
-  const mailClients = () => ctx.D().clients.filter((c) => clientAddresses(c).length).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 
   // ---------- Formats ----------
   const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
@@ -130,7 +129,7 @@ window.CeteMail = (() => {
       const d = JSON.parse(localStorage.getItem(STORE) || 'null');
       if (!d || d.email !== me()) return;
       if (d.folders && !M.folders) { M.folders = d.folders; M.gmail = !!d.gmail; }
-      (d.lists || []).forEach(([k, v]) => { if (!M.cache.has(k)) M.cache.set(k, v); });
+      (d.lists || []).forEach(([k, v]) => { if (!M.cache.has(k)) { M.cache.set(k, v); harvest(k, v.messages); } });
     } catch { /* stockage indisponible ou illisible */ }
   }
   let storeT = null;
@@ -143,7 +142,51 @@ window.CeteMail = (() => {
       } catch { try { localStorage.removeItem(STORE); } catch { /* */ } }
     }, 400);
   }
-  function setCache(key, r) { M.cache.set(key, { ...r, at: Date.now() }); saveStore(); }
+  function setCache(key, r) { harvest(key, M.cache.get(key)?.messages); M.cache.set(key, { ...r, at: Date.now() }); saveStore(); snippets(key); }
+  // Aperçus : la liste arrive sans eux (lire le texte des messages est l'étape lente chez Gmail, ×10 sur une page) ;
+  // ceux déjà connus sont repris, les autres sont lus ensuite par petits paquets, sans bloquer l'affichage.
+  const snips = new Map();
+  function harvest(key, rows) {
+    let folder;
+    try { folder = JSON.parse(key).folder; } catch { return; }
+    (rows || []).forEach((m) => { if (m.snippet != null) snips.set(`${folder}|${m.uid}`, m.snippet); });
+  }
+  const snipQueue = [];
+  let snipping = false;
+  function snippets(key) {
+    const e = M.cache.get(key);
+    if (!e) return;
+    const folder = JSON.parse(key).folder;
+    for (const m of e.messages || []) {
+      const k = `${folder}|${m.uid}`;
+      if (m.snippet == null && snips.has(k)) m.snippet = snips.get(k);
+      else if (m.snippet != null) snips.set(k, m.snippet);
+    }
+    if ((e.messages || []).some((m) => m.snippet == null) && !snipQueue.includes(key)) { snipQueue.push(key); drainSnippets(); }
+  }
+  async function drainSnippets() {
+    if (snipping) return;
+    snipping = true;
+    try {
+      while (snipQueue.length) {
+        const key = snipQueue[0], e = M.cache.get(key), folder = JSON.parse(key).folder;
+        const todo = (e?.messages || []).filter((m) => m.snippet == null).slice(0, 12);
+        if (!todo.length) { snipQueue.shift(); continue; }
+        let r;
+        try { r = await ctx.api('mail_snippets', { folder, uids: todo.map((m) => m.uid) }); } catch { snipQueue.shift(); continue; }
+        // Les lignes affichées et la copie locale partagent les mêmes objets : une seule mise à jour suffit.
+        const rows = [...(e.messages || []), ...(M.listFolder === folder ? M.list || [] : [])];
+        for (const m of todo) {
+          const v = r.snippets?.[m.uid] ?? '';
+          snips.set(`${folder}|${m.uid}`, v);
+          rows.filter((x) => x.uid === m.uid).forEach((x) => { x.snippet = v; });
+        }
+        saveStore();
+        if (onPage() && M.listFolder === folder) paintList();
+        if (folder === 'INBOX' && document.getElementById('dash-mail')) paintPart('#dash-mail', previewBody());
+      }
+    } finally { snipping = false; }
+  }
   // Après une action : la liste affichée est mise à jour dans la copie locale (sans l'effacer).
   function syncCache() {
     const e = M.cache.get(listKey());
@@ -154,7 +197,7 @@ window.CeteMail = (() => {
     const seq = ++M.seq;
     M.loading = !M.list; M.error = '';
     try {
-      const r = await ctx.api('mail_boot', { ...listParams(), since: M.uidnext, fresh: M.fresh });
+      const r = await ctx.api('mail_boot', { ...listParams(), snippets: false, since: M.uidnext, fresh: M.fresh });
       M.fresh = false;
       M.folders = r.folders; M.gmail = r.gmail;
       news(r.unread);
@@ -185,7 +228,7 @@ window.CeteMail = (() => {
     M.listFolder = listParams().folder;
     M.list = append ? [...(M.list || []), ...r.messages] : r.messages;
     M.total = r.total; M.more = r.more;
-    if (!append) setCache(listKey(), r);
+    setCache(append ? JSON.stringify(listParams()) : listKey(), r); // pages suivantes : gardées à part (aperçus)
     const known = new Set(M.list.map((m) => m.uid));
     M.checked.forEach((u) => { if (!known.has(u)) M.checked.delete(u); });
   }
@@ -198,7 +241,7 @@ window.CeteMail = (() => {
     if (!silent) { M.loading = true; M.error = ''; }
     paintList();
     try {
-      const r = await ctx.api('mail_list', listParams());
+      const r = await ctx.api('mail_list', { ...listParams(), snippets: false });
       if (seq !== M.seq) return;
       applyList(r, M.page > 0 && keepPage);
       if (!keepPage) setTimeout(warm, 300);
@@ -248,7 +291,7 @@ window.CeteMail = (() => {
     const hit = M.cache.get(key);
     if ((hit && Date.now() - hit.at < 60000) || M.folderFetch === key) return;
     M.folderFetch = key;
-    return ctx.api('mail_list', params).then((r) => { setCache(key, r); }, () => {}).finally(() => { if (M.folderFetch === key) M.folderFetch = null; });
+    return ctx.api('mail_list', { ...params, snippets: false }).then((r) => { setCache(key, r); }, () => {}).finally(() => { if (M.folderFetch === key) M.folderFetch = null; });
   }
   // Préparation en arrière-plan, une requête à la fois et seulement quand rien d'autre n'attend :
   // les premières conversations, puis les dossiers principaux et les libellés (première visite instantanée).
@@ -403,12 +446,10 @@ window.CeteMail = (() => {
   function viewFolders() {
     if (!M.folders) return M.error && !M.list ? '' : '<p class="caption mf-wait">Chargement…</p>';
     const sys = M.folders.filter((f) => f.role && !HIDDEN_ROLES.includes(f.role)), labels = M.folders.filter((f) => !f.role);
-    const clients = mailClients();
     return `${sys.map(folderItem).join('')}
       <div class="mf-hrow"><p class="overline mf-h">Libellés</p><button class="icon-btn mf-add" data-act="mail-label-new" aria-label="Créer un libellé" title="Créer un libellé">${ctx.icon('plus')}</button></div>
       ${labels.length ? `${labels.length > 3 ? `<label class="mf-search">${ctx.icon('search')}<input type="search" placeholder="Rechercher" aria-label="Rechercher un libellé" value="${esc(M.labelQ || '')}" data-label-q></label>` : ''}
-        <div class="mf-labels">${labels.map((f) => folderItem(f)).join('')}<p class="caption mf-none" hidden>Aucun libellé trouvé.</p></div>` : ''}
-      ${clients.length ? `<p class="overline mf-h">Clients</p>${clients.map((c) => `<button class="mf mf-client ${M.clientFilter === c.id ? 'on' : ''}" data-act="mail-client" data-id="${c.id}" title="Échanges avec ${esc(c.name)}">${ctx.avatar(c, 'xs')}<span>${esc(c.name)}</span></button>`).join('')}` : ''}`;
+        <div class="mf-labels">${labels.map((f) => folderItem(f)).join('')}<p class="caption mf-none" hidden>Aucun libellé trouvé.</p></div>` : ''}`;
   }
 
   // Conversations : sur Gmail, un seul rang par fil dans la page affichée.
@@ -460,8 +501,7 @@ window.CeteMail = (() => {
         ${tool('archive', 'Archiver', 'mail-bulk', 'archive')}${tool('trash', 'Corbeille', 'mail-bulk', 'trash')}${tool('move', 'Déplacer vers…', 'mail-bulk-move')}${tool('unread', 'Marquer non lu', 'mail-bulk', 'unread')}
         <button class="icon-btn" data-act="mail-bulk" data-id="read" title="Marquer lu" aria-label="Marquer lu">${ctx.icon('check')}</button></div>` : '';
     // Écrans étroits : la colonne des dossiers devient une liste déroulante.
-    const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.filter((x) => !HIDDEN_ROLES.includes(x.role)).map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}
-      ${mailClients().map((x) => `<option value="c:${x.id}" ${M.clientFilter === x.id ? 'selected' : ''}>Client · ${esc(x.name)}</option>`).join('')}</select>` : '';
+    const pick = M.folders ? `<select class="input mfolder-select" data-mail-folder aria-label="Dossier">${M.folders.filter((x) => !HIDDEN_ROLES.includes(x.role)).map((x) => `<option value="f:${esc(x.id)}" ${!M.clientFilter && x.id === M.folder ? 'selected' : ''}>${esc(x.name)}${x.unseen && x.role !== 'sent' ? ` (${x.unseen})` : ''}</option>`).join('')}</select>` : '';
     return `<div class="mlist-head">${pick}<div class="mlist-title"><h2 class="h-s">${esc(title)}</h2>
         <span class="caption">${M.loading ? 'Chargement…' : `${M.total} message${M.total > 1 ? 's' : ''}${M.q ? ` pour « ${esc(M.q)} »` : ''}`}</span>
         ${M.q || c ? `<button class="aside" data-act="mail-clear">Effacer</button>` : ''}
@@ -664,7 +704,7 @@ window.CeteMail = (() => {
     const key = inboxKey(), hit = M.cache.get(key);
     if ((hit && Date.now() - hit.at <= 60000) || M.previewing) return;
     M.previewing = true; M.previewError = '';
-    ctx.api('mail_list', { folder: 'INBOX', page: 0, q: '', cat: M.cat })
+    ctx.api('mail_list', { folder: 'INBOX', page: 0, q: '', cat: M.cat, snippets: false })
       .then((r) => { setCache(key, r); }, (e) => { M.previewError = e.message; })
       .finally(() => { M.previewing = false; if (ctx.route() === 'dashboard') paintPart('#dash-mail', previewBody()); });
   }
@@ -1371,8 +1411,7 @@ window.CeteMail = (() => {
   document.addEventListener('change', (e) => {
     const s = e.target.closest('[data-mail-folder]');
     if (!s) return;
-    const [k, v] = [s.value.slice(0, 1), s.value.slice(2)];
-    if (k === 'c') actions['mail-client'](v); else actions['mail-folder'](v);
+    actions['mail-folder'](s.value.slice(2));
   });
   document.addEventListener('change', ctx_guard(async (e) => {
     const s = e.target.closest('[data-mail-label]');
