@@ -948,8 +948,7 @@ window.CeteMail = (() => {
       </div>
       <div class="mai" data-ai hidden></div>
       <div class="input mbody" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
-      <div class="msig-prev"><label class="checkline"><input type="checkbox" name="withsig" ${conf().signature_on !== false ? 'checked' : ''}><span>Signature</span></label>
-        <iframe title="Aperçu de la signature" sandbox="allow-same-origin" src="api/mailview.php?sig=1" tabindex="-1"></iframe></div>
+      <div class="msig-prev"><label class="checkline"><input type="checkbox" name="withsig" ${conf().signature_on !== false ? 'checked' : ''}><span>Signature</span></label></div>
       ${o.quoteOf ? '<div class="mquote" data-quote-box><p class="caption">Chargement du message d\'origine…</p></div>' : ''}
       ${fwdAtt.length ? `<div class="matts">${fwdAtt.map((a) => `<label class="matt"><input type="checkbox" name="fwd" value="${esc(a.part)}" checked>${ic(I.clip)}<span>${esc(a.name)}</span><span class="caption">${size(a.size)}</span></label>`).join('')}</div>` : ''}
       <div class="mfiles"><label class="btn ghost small">${ic(I.clip)}Joindre des fichiers<input type="file" name="files" multiple hidden></label><span class="caption" data-files></span></div>
@@ -959,10 +958,7 @@ window.CeteMail = (() => {
     const form = root.querySelector('form'), body = form.querySelector('.mbody');
     // Trame de chaque message : « Bonjour Prénom, » en titre gras, une ligne pour écrire, « Bonne journée. » en italique.
     body.innerHTML = `<h2 data-greet><b>${esc(greeting(o.to || ''))}</b></h2><div data-write><br></div><div><br></div><div><i>Bonne journée.</i></div>`;
-    const sigBox = form.querySelector('.msig-prev'), sigFrame = sigBox.querySelector('iframe'), sigOn = sigBox.querySelector('[name=withsig]');
-    const sigState = () => sigBox.classList.toggle('off', !sigOn.checked);
-    sigOn.addEventListener('change', sigState); sigState();
-    sigFrame.addEventListener('load', () => { try { sigFrame.style.height = sigFrame.contentDocument.documentElement.scrollHeight + 'px'; } catch { /* */ } });
+    const sigOn = form.querySelector('[name=withsig]');
     const quoteBox = form.querySelector('[data-quote-box]');
     try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch { /* navigateur ancien */ }
     const caretStart = () => { const r = document.createRange(); r.setStart(body.querySelector('[data-write]') || body.firstChild || body, 0); r.collapse(true); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
