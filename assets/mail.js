@@ -916,12 +916,27 @@ window.CeteMail = (() => {
     const w = name.replace(/^(m\.|mme|mlle|monsieur|madame|dr)\s+/i, '').split(/\s+/)[0];
     return w.length > 1 ? w.charAt(0).toUpperCase() + w.slice(1) : '';
   }
-  function greeting(to) {
-    const list = String(to).split(/[,;](?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim()).filter(Boolean);
+  // « Bonjour Prénom, » au premier message que j'envoie à la personne dans la journée, « Prénom, » ensuite.
+  const rcptList = (to) => String(to).split(/[,;](?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.trim()).filter(Boolean);
+  const rcptEmail = (addr) => { const m = /<([^>]+)>\s*$/.exec(addr); const e = (m ? m[1] : addr).trim().toLowerCase(); return /^[^\s@"(){}<>]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(e) ? e : ''; };
+  function greeting(to, again = false) {
+    const list = rcptList(to);
     if (list.length > 1) return 'Bonjour à tous,';
     const n = list.length ? firstName(list[0]) : '';
-    return n ? `Bonjour ${n},` : 'Bonjour,';
+    return n ? (again ? `${n},` : `Bonjour ${n},`) : 'Bonjour,';
   }
+  const WROTE = new Map(); // adresse → { day, p: Promise<bool> }
+  const today = () => new Date().toDateString();
+  function wroteToday(email) {
+    if (!email || email === me()) return Promise.resolve(false);
+    const hit = WROTE.get(email);
+    if (hit && hit.day === today() && (hit.sure || Date.now() - hit.at < 120000)) return hit.p;
+    const p = ctx.api('mail_wrote_today', { addr: email }).then((r) => !!r.again, () => false);
+    WROTE.set(email, { day: today(), at: Date.now(), p });
+    p.then((again) => { const h = WROTE.get(email); if (h && h.p === p && again) h.sure = true; });
+    return p;
+  }
+  const markWrote = (to) => rcptList(to).map(rcptEmail).filter(Boolean).forEach((e) => WROTE.set(e, { day: today(), at: Date.now(), sure: true, p: Promise.resolve(true) }));
   let draftOpen = false;
   function compose(o = {}) {
     if (draftOpen && !confirm('Un message est en cours de rédaction. Le remplacer ?')) return;
@@ -966,9 +981,19 @@ window.CeteMail = (() => {
     const toIn = form.querySelector('[name=to]');
     let greetAuto = true;
     body.addEventListener('input', (e) => { const g = body.querySelector('[data-greet]'); if (g && g.contains(getSelection().anchorNode)) greetAuto = false; });
-    const syncGreet = () => { const g = body.querySelector('[data-greet]'); if (greetAuto && g) g.innerHTML = `<b>${esc(greeting(toIn.value))}</b>`; };
-    toIn.addEventListener('input', syncGreet);
-    toIn.addEventListener('change', syncGreet);
+    const setGreet = (again) => { const g = body.querySelector('[data-greet]'); if (greetAuto && g) g.innerHTML = `<b>${esc(greeting(toIn.value, again))}</b>`; };
+    let greetTimer = 0;
+    const syncGreet = (wait = 0) => {
+      setGreet(false);
+      clearTimeout(greetTimer);
+      const list = rcptList(toIn.value), email = list.length === 1 ? rcptEmail(list[0]) : '';
+      if (!email || !firstName(list[0])) return;
+      const asked = toIn.value;
+      greetTimer = setTimeout(() => wroteToday(email).then((again) => { if (again && form.isConnected && toIn.value === asked) setGreet(true); }), wait);
+    };
+    toIn.addEventListener('input', () => syncGreet(450));
+    toIn.addEventListener('change', () => syncGreet(0));
+    syncGreet(0);
     // Barre de mise en forme : gras, italique, titre (bascule titre ↔ texte). Le collage se fait en texte brut.
     const tools = form.querySelector('.mtools');
     const refresh = () => {
@@ -1102,6 +1127,7 @@ window.CeteMail = (() => {
             files.forEach((f) => fd.append('files[]', f));
             await ctx.apiUpload('mail_send', fd);
           } else await ctx.api('mail_send', payload);
+          markWrote([payload.to, payload.cc, payload.bcc].filter(Boolean).join(', '));
           ctx.toast('Message envoyé.');
           if (o.reply && M.open) setTimeout(() => { if (M.open) openThread(M.open.uid, M.open.folder); }, 2500);
           if (folderRole(M.folder) === 'sent') setTimeout(() => loadList(false, true), 2500);

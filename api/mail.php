@@ -1108,6 +1108,26 @@ function mail_move_suggest(array $in): array
     return ['labels' => array_slice(array_values($out), 0, 3)];
 }
 
+/** Ai-je déjà écrit à cette adresse aujourd'hui ? (salutation « Bonjour Prénom, » au premier message du jour, « Prénom, » ensuite) */
+function mail_wrote_today(array $in): array
+{
+    mail_release();
+    $a = strtolower(trim((string)($in['addr'] ?? '')));
+    if (!preg_match('/^[^\s@"(){}]+@[a-z0-9.-]+\.[a-z]{2,}$/i', $a)) return ['again' => false];
+    $im = mail_imap();
+    $midnight = new DateTimeImmutable('today', new DateTimeZone('Europe/Paris'));
+    if ($im->gmail && ($all = mail_role_box('all'))) {
+        $im->open($all);
+        $uids = $im->search(['CHARSET UTF-8 X-GM-RAW ', new ImapLit("from:me {to:$a cc:$a bcc:$a} after:" . $midnight->getTimestamp())]);
+    } elseif ($sent = mail_role_box('sent')) {
+        $im->open($sent);
+        $uids = $im->search('SINCE ' . $midnight->format('j-M-Y') . ' OR TO "' . $a . '" CC "' . $a . '"');
+    } else {
+        $uids = [];
+    }
+    return ['again' => count($uids) > 0];
+}
+
 /** Nouveau libellé (dossier IMAP), éventuellement imbriqué sous un libellé existant. */
 function mail_label_create(array $in): array
 {

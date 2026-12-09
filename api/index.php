@@ -300,6 +300,9 @@ switch ($route) {
     case 'mail_move_suggest':
         out(mail_move_suggest($in));
 
+    case 'mail_wrote_today':
+        out(mail_wrote_today($in));
+
     case 'mail_label_create':
         out(mail_label_create($in));
 
