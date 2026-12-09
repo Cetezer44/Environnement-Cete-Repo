@@ -1343,7 +1343,7 @@ window.CeteMail = (() => {
       + sep
       + (role === 'inbox' ? item('archive', 'Archiver', 'archive') : '')
       + (['trash', 'junk', 'all'].includes(role) || (role === '' && M.gmail) ? item('inbox', 'Remettre dans la boîte de réception', 'inbox') : '')
-      + item('move', 'Déplacer vers…', 'moveto')
+      + item('move', 'Déplacer vers…', 'moveto') + '<div class="mctx-sub" data-ctx-sugg hidden></div>'
       + (role !== 'junk' ? item('junk', 'Signaler comme spam', 'spam') : '')
       + (['trash', 'junk'].includes(role) ? item('trash', 'Supprimer définitivement', 'delete', 'class="danger"') : item('trash', 'Supprimer', 'trash', 'class="danger"'))
       + (multi ? '' : `${sep}${item('task', 'Créer une tâche', 'task')}`);
@@ -1356,6 +1356,20 @@ window.CeteMail = (() => {
       m.style.top = Math.max(8, Math.min(e.clientY, innerHeight - r.height - 8)) + 'px';
     };
     place();
+    // Dossiers suggérés juste sous « Déplacer vers… » : déplacement en un clic (mêmes suggestions que la fenêtre).
+    const from = M.listFolder || M.folder;
+    const dest = (M.folders || []).filter((f) => !['all', 'drafts', 'sent', 'important', 'flagged', 'trash', 'junk'].includes(f.role) && f.id !== from);
+    const msgs = movedMsgs(uids), suggBox = m.querySelector('[data-ctx-sugg]');
+    const paintSugg = (remote) => {
+      const sg = moveSuggestions(msgs, dest, remote).slice(0, 3);
+      const had = suggBox.contains(document.activeElement);
+      suggBox.innerHTML = sg.map(({ f, why }) => `<button role="menuitem" data-op="move" data-label="${esc(f.id)}" title="${esc(why.charAt(0).toUpperCase() + why.slice(1))}">${ic(I[ROLE_ICON[f.role]] || I.label)}<span>${esc(f.role ? f.name : f.path.split(f.delim).join(' › '))}</span></button>`).join('');
+      suggBox.hidden = !sg.length;
+      if (had) (suggBox.querySelector('button') || m.querySelector('[data-op=moveto]'))?.focus();
+      place();
+    };
+    paintSugg([]);
+    if (M.gmail) remoteSuggest(suggestAddrs(msgs)).then((remote) => { if (m.isConnected && remote.length) paintSugg(remote); });
     m.querySelector('[role=menuitem]')?.focus();
     m.addEventListener('click', ctx_guard(async (ev) => {
       const b = ev.target.closest('[role=menuitem]');
@@ -1371,6 +1385,7 @@ window.CeteMail = (() => {
         return;
       }
       if (multi) M.checked.clear();
+      if (op === 'move' && b.dataset.label) rememberMove(msgs, b.dataset.label);
       await listAct(op, uids, b.dataset.label ? { label: b.dataset.label } : {});
     }));
     m.addEventListener('keydown', (ev) => {
