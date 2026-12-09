@@ -638,8 +638,13 @@ select.input.mlabel { width: auto; margin-left: 6px; padding: 6px 34px 6px 12px;
 .mpending-bar { height: 2px; margin: 0 20px; border-radius: 2px; background: linear-gradient(90deg, transparent, rgba(188, 178, 250, .7), transparent) 0 0 / 40% 100% no-repeat; animation: mload 1.1s ease-in-out infinite; }
 @keyframes mload { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 @media (prefers-reduced-motion: reduce) { .mpending-bar { animation: none; background-size: 100% 100%; opacity: .4; } }
-.mmsg-frame { margin: 0 12px; border-radius: var(--r-md); overflow: hidden; background: #fff; }
-.mmsg-frame iframe { display: block; width: 100%; height: 120px; border: 0; background: #fff; }
+/* Message aux couleurs du Dashboard (cadre transparent sur la carte) ; « .orig » = affichage d'origine sur fond blanc. */
+.mmsg-frame { overflow: hidden; }
+.mmsg-frame iframe { display: block; width: 100%; height: 120px; border: 0; background: transparent; color-scheme: dark; opacity: 0; transition: opacity .12s ease; }
+.mmsg-frame iframe.ready { opacity: 1; }
+.mmsg-frame.orig { margin: 0 12px; border-radius: var(--r-md); background: #fff; }
+.mmsg-tools .icon-btn[aria-pressed="true"] { background: var(--glass-strong); color: var(--accent-line); }
+@media (prefers-reduced-motion: reduce) { .mmsg-frame iframe { transition: none; } }
 .mmsg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px 0; }
 .mmsg-bar:not(:has(> :not([hidden]))) { display: none; }
 .mq { display: grid; place-items: center; height: 20px; padding: 0 10px; border-radius: var(--r-full); background: var(--glass-strong); color: var(--text-secondary); }

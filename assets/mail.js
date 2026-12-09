@@ -9,7 +9,7 @@ window.CeteMail = (() => {
   const M = {
     folders: null, gmail: false, folder: 'INBOX', cat: '', uidnext: 0, fresh: false, cache: new Map(), tcache: new Map(), q: '', clientFilter: 0, page: 0,
     list: null, total: 0, more: false, loading: false, error: '', checked: new Set(),
-    open: null, thread: null, threadLoading: false, expanded: new Set(), unread: null, seq: 0,
+    open: null, thread: null, threadLoading: false, expanded: new Set(), orig: new Set(), unread: null, seq: 0,
   };
   const esc = (s) => ctx.esc(s);
   const conf = () => ctx.D()?.mail || {};
@@ -39,6 +39,7 @@ window.CeteMail = (() => {
     link: 'M8.5 11.5L11.5 8.5M7 9.5L5 11.5C3.9 12.6 3.9 14.4 5 15.5C6.1 16.6 7.9 16.6 9 15.5L11 13.5M9 6.5L11 4.5C12.1 3.4 13.9 3.4 15 4.5C16.1 5.6 16.1 7.4 15 8.5L13 10.5',
     more: 'M5 10H5.01M10 10H10.01M15 10H15.01',
     img: 'M3 4H17V16H3V4ZM3 13L7.5 9L11 12L13 10.5L17 14M12.5 7.5V7.51',
+    contrast: 'M10 2.5A7.5 7.5 0 1 0 10 17.5A7.5 7.5 0 1 0 10 2.5ZM10 2.5V17.5M10 6.5H16.6M10 10H17.5M10 13.5H16.6',
   };
   const ROLE_ICON = { inbox: 'inbox', flagged: 'star', important: 'important', sent: 'sent', drafts: 'drafts', all: 'all', junk: 'junk', trash: 'trash' };
   try { M.uidnext = Number(localStorage.getItem('cete.mail.uidnext')) || 0; } catch { /* stockage indisponible */ }
@@ -539,7 +540,7 @@ window.CeteMail = (() => {
           <span class="caption mmsg-to">${addrLine('À', m.to)}${addrLine('Cc', m.cc)}</span>
           <span class="caption mmsg-sum">${nAtt ? `${nAtt} pièce${nAtt > 1 ? 's' : ''} jointe${nAtt > 1 ? 's' : ''}` : ''}</span></span></button>
         <span class="caption mmsg-date">${esc(when(m.date, true))}</span>
-        <span class="mmsg-tools">${tool('reply', 'Répondre', 'mail-reply', m.uid)}${tool('forward', 'Transférer', 'mail-forward', m.uid)}</span></header>
+        <span class="mmsg-tools">${m.hasBody ? tool('contrast', 'Affichage d\'origine (fond clair)', 'mail-orig', m.uid).replace('<button ', `<button aria-pressed="${M.orig.has(m.uid)}" `) : ''}${tool('reply', 'Répondre', 'mail-reply', m.uid)}${tool('forward', 'Transférer', 'mail-forward', m.uid)}</span></header>
       <div class="mmsg-content">
       ${m.hasBody ? `<div class="mmsg-frame"><iframe title="Message de ${esc(who(m.from))}" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" ${open ? 'src' : 'data-src'}="${esc(src)}" data-uid="${m.uid}"></iframe></div>
         <div class="mmsg-bar"><button class="mq" data-act="mail-quote" data-id="${m.uid}" hidden title="Afficher le message cité" aria-label="Afficher le message cité">${ic(I.more)}</button></div>` : ''}
@@ -650,32 +651,164 @@ window.CeteMail = (() => {
   }
   function paint() { if (onPage()) { paintFolders(); paintList(); paintReader(); } }
 
-  // Cadres des messages : hauteur au contenu, liens mailto vers la rédaction, citations repliées.
-  function wireFrames(root) {
-    root.querySelectorAll('iframe[data-uid]').forEach((fr) => {
-      fr.addEventListener('load', () => {
-        let doc;
-        try { doc = fr.contentDocument; } catch { return; }
-        if (!doc) return;
-        const fit = () => { fr.style.height = Math.max(60, doc.documentElement.scrollHeight) + 'px'; };
-        fit();
-        doc.querySelectorAll('img').forEach((im) => im.addEventListener('load', fit));
-        try { new ResizeObserver(fit).observe(doc.body); } catch { setTimeout(fit, 600); }
-        const art = fr.closest('.mmsg');
-        const hasQuote = doc.querySelector('.gmail_quote, .gmail_extra, blockquote[type=cite], .q, #divRplyFwdMsg, .yahoo_quoted');
-        const q = art.querySelector('.mq'); if (q) q.hidden = !hasQuote;
-        doc.addEventListener('click', (e) => {
-          // Liens web : ouverts depuis la page (nouvel onglet du navigateur), y compris dans l'application installée.
-          const w = e.target.closest('a[href^="http://"], a[href^="https://"]');
-          if (w) { e.preventDefault(); window.open(w.href, '_blank', 'noopener,noreferrer'); return; }
-          const a = e.target.closest('a[href^="mailto:"]');
-          if (!a) return;
-          e.preventDefault();
-          const u = new URL(a.getAttribute('href'));
-          compose({ to: decodeURIComponent(u.pathname), subject: u.searchParams.get('subject') || '' });
-        });
-      });
+  // ---------- Cadres des messages : hauteur au contenu, couleurs du Dashboard, liens, citations repliées ----------
+  function wireFrames(root) { root.querySelectorAll('iframe[data-uid]').forEach(watchFrame); }
+  // Le cadre est préparé dès que le texte du message est là, sans attendre ses images (un relais d'image lent
+  // retardait l'événement « load » : le message restait dans une petite fenêtre).
+  function watchFrame(fr) {
+    if (fr._watch) return;
+    const seen = new WeakSet();
+    const ready = () => {
+      let doc;
+      try { doc = fr.contentDocument; } catch { fr.classList.add('ready'); return true; }
+      if (!doc || !doc.body || doc.URL === 'about:blank' || doc.readyState === 'loading') return false;
+      if (!seen.has(doc)) { seen.add(doc); try { setupDoc(fr, doc); } catch { /* affichage tel quel */ } fr.classList.add('ready'); }
+      return true;
+    };
+    fr._watch = () => { if (fr.isConnected && fr.hasAttribute('src') && !ready()) setTimeout(fr._watch, 40); };
+    fr.addEventListener('load', () => { ready(); fr.classList.add('ready'); fr._fit?.(); });
+    fr._watch();
+  }
+  function setupDoc(fr, doc) {
+    const wrap = fr.parentElement, art = fr.closest('.mmsg'), uid = Number(fr.dataset.uid);
+    // Hauteur mesurée cadre réduit à zéro (les hauteurs en % ou en vh du message ne faussent pas la mesure) ;
+    // l'enveloppe garde sa hauteur pendant la mesure pour ne pas faire sauter le défilement.
+    const fit = () => {
+      if (!fr.isConnected || !fr.offsetParent) return;
+      wrap.style.minHeight = fr.offsetHeight + 'px';
+      fr.style.height = '0px';
+      const h = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, 40);
+      fr.style.height = Math.ceil(h) + 'px';
+      wrap.style.minHeight = '';
+    };
+    fr._fit = fit;
+    const orig = M.orig.has(uid);
+    doc.documentElement.classList.toggle('orig', orig);
+    wrap.classList.toggle('orig', orig);
+    if (!orig) themeDoc(doc);
+    themeImages(doc);
+    fit();
+    doc.querySelectorAll('img').forEach((im) => { if (!im.complete) { im.addEventListener('load', fit); im.addEventListener('error', fit); } });
+    try { new ResizeObserver(fit).observe(doc.body); } catch { setTimeout(fit, 600); }
+    doc.fonts?.ready?.then(fit).catch(() => {});
+    const hasQuote = doc.querySelector('.gmail_quote, .gmail_extra, blockquote[type=cite], .q, #divRplyFwdMsg, .yahoo_quoted');
+    const q = art?.querySelector('.mq'); if (q) q.hidden = !hasQuote;
+    doc.addEventListener('click', (e) => {
+      // Liens web : ouverts depuis la page (nouvel onglet du navigateur), y compris dans l'application installée.
+      const w = e.target.closest('a[href^="http://"], a[href^="https://"]');
+      if (w) { e.preventDefault(); window.open(w.href, '_blank', 'noopener,noreferrer'); return; }
+      const a = e.target.closest('a[href^="mailto:"]');
+      if (!a) return;
+      e.preventDefault();
+      const u = new URL(a.getAttribute('href'));
+      compose({ to: decodeURIComponent(u.pathname), subject: u.searchParams.get('subject') || '' });
     });
+  }
+
+  // Couleurs du message adaptées au thème sombre : fonds clairs → transparents ou assombris, textes et filets sombres
+  // → éclaircis ; les fonds déjà sombres ou colorés (boutons, bandeaux) et les photos ne changent pas.
+  const rgbaOf = (v) => {
+    const m = /^rgba?\(([^)]+)\)$/.exec(v || '');
+    if (!m) return null;
+    const p = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat);
+    return p.length >= 3 && p.every((n) => !Number.isNaN(n)) ? [p[0], p[1], p[2], p[3] ?? 1] : null;
+  };
+  const hslOf = ([r, g, b]) => {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    if (!d) return [0, 0, l];
+    const s = d / (1 - Math.abs(2 * l - 1));
+    const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(h * 60 + 360) % 360, Math.min(1, s), l];
+  };
+  const hsla = (h, s, l, a) => `hsla(${Math.round(h)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%, ${+a.toFixed(3)})`;
+  const veil = (a) => `rgba(238, 238, 246, ${+a.toFixed(3)})`;
+  function darkText(c) {
+    const [h, s, l] = hslOf(c);
+    return c[3] === 0 || l >= 0.62 ? null : hsla(h, Math.min(s, 0.85), 0.93 - l * 0.5, c[3]);
+  }
+  function darkFill(c) {
+    if (c[3] === 0) return null;
+    const [h, s, l] = hslOf(c);
+    if (l <= 0.5 || (s >= 0.45 && l <= 0.62)) return null; // sombre, ou couleur vive (bouton, bandeau) : gardé
+    return s < 0.2 || l > 0.97 ? veil(Math.min(0.22, (1 - l) * 0.5) * c[3]) : hsla(h, s * 0.55, 0.13 + (1 - l) * 0.4, c[3]);
+  }
+  function darkLine(c) {
+    if (c[3] === 0) return null;
+    const [, s, l] = hslOf(c);
+    if (l > 0.5 && s < 0.25) return veil(0.16 * c[3]);
+    return darkText(c);
+  }
+  const SIDES = ['top', 'right', 'bottom', 'left'];
+  function themeDoc(doc) {
+    const view = doc.defaultView;
+    const jobs = [];
+    let left = 9000;
+    // « bright » : l'élément est posé sur un fond vif ou clair conservé ; son texte sombre reste alors tel quel.
+    const walk = (el, bright) => {
+      if (left-- <= 0) return;
+      const cs = view.getComputedStyle(el), set = [];
+      let c = rgbaOf(cs.backgroundColor), n = c && darkFill(c);
+      if (n) { set.push(['background-color', n]); if (c[3] > 0.5) bright = false; }
+      else if (c && c[3] > 0.5) bright = hslOf(c)[2] > 0.45;
+      c = rgbaOf(cs.color); n = !bright && c && darkText(c);
+      if (n) set.push(['color', n]);
+      for (const side of SIDES) {
+        if (cs.getPropertyValue(`border-${side}-style`) === 'none' || !parseFloat(cs.getPropertyValue(`border-${side}-width`))) continue;
+        c = rgbaOf(cs.getPropertyValue(`border-${side}-color`)); n = !bright && c && darkLine(c);
+        if (n) set.push([`border-${side}-color`, n]);
+      }
+      if (set.length) jobs.push([el, set]);
+      for (const k of el.children) walk(k, bright);
+    };
+    walk(doc.documentElement, false);
+    const undo = [];
+    for (const [el, set] of jobs) for (const [p, v] of set) {
+      undo.push([el, p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
+      el.style.setProperty(p, v, 'important');
+    }
+    doc._undo = undo;
+  }
+  function unthemeDoc(doc) {
+    for (const [el, p, v, prio] of doc._undo || []) { if (v) el.style.setProperty(p, v, prio); else el.style.removeProperty(p); }
+    doc._undo = null;
+  }
+  // Logos et pictos sombres sur fond transparent (signature…) : inversés pour rester lisibles sur le fond sombre.
+  function themeImages(doc) {
+    [...doc.images].slice(0, 80).forEach((im) => {
+      const run = () => {
+        try {
+          const w = im.naturalWidth, h = im.naturalHeight;
+          if (!w || !h) return;
+          const k = Math.min(1, 64 / Math.max(w, h)), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+          const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+          const g = cv.getContext('2d', { willReadFrequently: true });
+          g.drawImage(im, 0, 0, cw, ch);
+          const d = g.getImageData(0, 0, cw, ch).data;
+          let clear = 0, weight = 0, lum = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            const a = d[i + 3] / 255;
+            if (a < 0.15) { clear++; continue; }
+            weight += a; lum += a * (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+          }
+          if (clear / (cw * ch) > 0.15 && weight && lum / weight < 0.3) im.classList.add('cete-inv');
+        } catch { /* image illisible : laissée telle quelle */ }
+      };
+      if (im.complete) run(); else im.addEventListener('load', run, { once: true });
+    });
+  }
+  function toggleOrig(id) {
+    const uid = Number(id), fr = document.querySelector(`iframe[data-uid="${uid}"]`);
+    const on = !M.orig.has(uid);
+    if (on) M.orig.add(uid); else M.orig.delete(uid);
+    document.querySelector(`[data-act="mail-orig"][data-id="${uid}"]`)?.setAttribute('aria-pressed', String(on));
+    let doc;
+    try { doc = fr?.contentDocument; } catch { return; }
+    if (!doc?.body || doc.URL === 'about:blank') return;
+    doc.documentElement.classList.toggle('orig', on);
+    fr.parentElement.classList.toggle('orig', on);
+    if (on) unthemeDoc(doc); else themeDoc(doc);
+    fr._fit?.();
   }
 
   // ---------- Aperçu de la boîte de réception (Dashboard) ----------
@@ -1368,14 +1501,15 @@ window.CeteMail = (() => {
       const art = el.closest('.mmsg');
       const open = art.classList.toggle('closed') === false;
       el.setAttribute('aria-expanded', String(open));
-      if (open) { M.expanded.add(Number(id)); const fr = art.querySelector('iframe[data-src]'); if (fr) { fr.src = fr.dataset.src; fr.removeAttribute('data-src'); } }
+      if (open) { M.expanded.add(Number(id)); const fr = art.querySelector('iframe[data-src]'); if (fr) { fr.src = fr.dataset.src; fr.removeAttribute('data-src'); fr._watch?.(); } else art.querySelector('iframe')?._fit?.(); }
       else M.expanded.delete(Number(id));
     },
     'mail-quote': (id) => {
       const fr = document.querySelector(`iframe[data-uid="${id}"]`);
       const body = fr?.contentDocument?.body;
-      if (body) { body.classList.toggle('hideq'); fr.style.height = Math.max(60, fr.contentDocument.documentElement.scrollHeight) + 'px'; }
+      if (body) { body.classList.toggle('hideq'); fr._fit?.(); }
     },
+    'mail-orig': (id) => toggleOrig(id),
     'mail-compose': () => compose(),
     'mail-reply': (id) => startReply(id, 'one'),
     'mail-replyall': (id) => startReply(id, 'all'),

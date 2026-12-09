@@ -27,13 +27,13 @@ function view_doc(string $body, string $styles): never
     view_send(mail_doc($body, $styles));
 }
 
-function view_send(string $doc, bool $fonts = false): never
+function view_send(string $doc): never
 {
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: private, no-store');
     header('X-Frame-Options: SAMEORIGIN');
-    $f = $fonts ? ' https://fonts.googleapis.com' : '';
-    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'$f; img-src 'self' data:; font-src data:" . ($fonts ? ' https://fonts.gstatic.com' : '') . "; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+    // Seule ressource extérieure : la police du Dashboard (Be Vietnam Pro, Google Fonts), déjà chargée par l'application.
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; font-src data: https://fonts.gstatic.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox");
     echo $doc;
     exit;
 }
@@ -110,7 +110,7 @@ if (($_GET['px'] ?? '') !== '') view_proxy((string)$_GET['px']);
 if (!empty($_GET['sig'])) {
     $sig = isset($_GET['default']) ? trim((string)@file_get_contents(__DIR__ . '/../assets/mail/signature.html')) : mail_signature();
     $sig = str_replace('https://dashboard.cete.studio/', '/', $sig);
-    view_send(str_replace('<body class="hideq">', '<body class="hideq sigprev">', mail_doc($sig, MAIL_FONT_LINK . '<style>body.sigprev{padding:0;background:#fff}</style>')), true);
+    view_send(str_replace('<body class="hideq">', '<body class="hideq sigprev">', mail_doc($sig, '<style>html{background:#fff;color-scheme:light}body.sigprev{padding:0;background:#fff;color:#1f1f1f}</style>')));
 }
 
 $box = mail_box((string)($_GET['f'] ?? ''));

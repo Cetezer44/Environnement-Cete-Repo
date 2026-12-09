@@ -1394,7 +1394,7 @@ function mail_cache_file(string $box, int $uid): string
         @mkdir($dir, 0700, true);
         if (!is_file("$root/.htaccess")) @file_put_contents("$root/.htaccess", "Require all denied\n");
     }
-    return $dir . '/' . hash('sha256', 'v2|' . (mail_settings()['email'] ?? '') . '|' . $box . '|' . $uid) . '.bin'; // v2 : liens détectés dans le texte
+    return $dir . '/' . hash('sha256', 'v3|' . (mail_settings()['email'] ?? '') . '|' . $box . '|' . $uid) . '.bin'; // v3 : rendu aux couleurs du Dashboard
 }
 
 /** Corps déjà rendu (chiffré sur le disque, 30 minutes). */
@@ -1433,11 +1433,17 @@ function mail_render(string $type, string $body, string $box, int $uid): string
 
 function mail_doc(string $body, string $styles): string
 {
-    $base = 'html{background:#fff;color-scheme:light}body{margin:0;padding:22px 26px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}'
-        . 'img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:#5b4bd6;cursor:pointer}.txt{white-space:pre-wrap}.err{color:#5b4bd6}'
-        . '.q{color:#6b6b6b;border-left:2px solid #ddd;padding-left:12px;margin-top:8px}'
+    // Aux couleurs du Dashboard : fond transparent (la carte du message se voit à travers), texte clair, Be Vietnam Pro.
+    // Les couleurs propres au message sont adaptées dans la page (assets/mail.js) ; « html.orig » = affichage d'origine sur fond blanc.
+    $base = 'html{background:transparent;color-scheme:dark}body{margin:0;padding:4px 20px 14px;font:400 14px/1.6 "Be Vietnam Pro","Helvetica Neue",-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:#eeeef6;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}'
+        . 'img{max-width:100%;height:auto}pre{white-space:pre-wrap}a{color:#bcb2fa;cursor:pointer}.txt{white-space:pre-wrap}.err{color:#bcb2fa}'
+        . '.q{color:#a2a2b6;border-left:2px solid rgba(238,238,246,.2);padding-left:12px;margin-top:8px}'
+        . 'html.orig{background:#fff;color-scheme:light}:where(html.orig) body{padding:22px 26px;color:#1f1f1f}:where(html.orig) a,:where(html.orig) .err{color:#5b4bd6}:where(html.orig) .q{color:#6b6b6b;border-left-color:#ddd}'
+        . 'img.cete-inv{filter:invert(1) hue-rotate(180deg)!important}html.orig img.cete-inv{filter:none!important}'
         . '.hideq .gmail_quote,.hideq .gmail_extra,.hideq blockquote[type=cite],.hideq .q,.hideq #divRplyFwdMsg,.hideq #divRplyFwdMsg~*,.hideq .yahoo_quoted,.hideq #appendonsend~*{display:none!important}';
-    return '<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank"><style>' . $base . '</style>' . $styles . '</head><body class="hideq">' . $body . '</body></html>';
+    // Après les styles du message : le cadre prend toujours la hauteur du contenu (pas de hauteur imposée ni de défilement interne).
+    $fit = '<style>html,body{height:auto!important;min-height:0!important;max-height:none!important}html{overflow-x:auto!important;overflow-y:hidden!important}body{overflow:visible!important}</style>';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><base target="_blank">' . MAIL_FONT_LINK . '<style>' . $base . '</style>' . $styles . $fit . '</head><body class="hideq">' . $body . '</body></html>';
 }
 
 /** Adresses web (http, https, www.) et e-mails repérés dans un texte : motif commun au texte brut et au HTML. */
